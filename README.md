@@ -27,8 +27,11 @@ Upstream PR pending review.**
 
 - **Symptom:** the model loads and generates at full speed, but output is corrupted
   from the first token. Not a crash, not an error. Fast garbage.
-- **Confirmed on:** NVIDIA RTX 5070 (Blackwell) on Windows, Chrome 149 and 150,
-  D3D12 backend, adapter reports `subgroupMinSize 32, subgroupMaxSize 128`.
+- **Confirmed on:** NVIDIA RTX 5070 (Blackwell) on Windows 11, Chrome 149 and 150,
+  Dawn D3D12 backend, NVIDIA driver 610.62, adapter reports
+  `subgroupMinSize 32, subgroupMaxSize 128`. Chrome's shader path on this machine is
+  Tint to HLSL 2021 to DXC (`use_dxc` and `d3d12_use_hlsl_2021` Dawn toggles active).
+  Full environment matrix: [evidence/environment.md](evidence/environment.md).
   Community reports show the same failure on NVIDIA Ampere (discussion #1) and an
   RTX PRO 6000 (discussion #8), so it spans at least three NVIDIA generations.
 - **Not affected:** Apple Silicon (Metal reports a fixed 32-wide subgroup).
@@ -138,8 +141,19 @@ generic float version and one shaped like the affected production kernel. Each r
 reference.
 
 Serve the file from any static server (WebGPU needs a secure context, so
-`localhost`), open it with `?auto=1`, and read the verdict. On affected hardware the
-bare variants fail and the butterfly variants pass. On Apple Silicon all four pass.
+`localhost`), open it with `?auto=1`, and read the verdict.
+
+Results so far:
+
+- RTX 5070, Windows 11, Chrome 150: **both bare variants fail 20 of 20 trials**
+  (the generic float kernel at max relative error 0.21, the engine-shaped one at
+  1.68), both butterfly variants pass 20 of 20
+  ([evidence/5070-repro.json](evidence/5070-repro.json)). The generic kernel
+  contains no quantization and no engine code at all, which makes this a direct
+  platform bug demonstration: spec-uniform `subgroupAdd` after a lane-divergent
+  store returns wrong sums.
+- Apple M1, Chrome 149: all four variants pass 20 of 20
+  ([evidence/m1-repro-null-control.json](evidence/m1-repro-null-control.json)).
 
 If you can run this on hardware we have not covered (AMD or Intel on Windows,
 NVIDIA on Linux), please open an issue with the JSON, whichever way it comes out.
@@ -158,9 +172,10 @@ NVIDIA on Linux), please open an issue with the JSON, whichever way it comes out
 
 - **Xenova** wrote the engine and kernels this work is built on. The kernels are
   excellent; the bug is the platform's.
-- The reporter of Space discussion #1 first flagged the NVIDIA adapter rejection.
+- **Intellipedia** (Space discussion #1) first flagged the NVIDIA adapter behavior.
 - **igorls** (discussion #8) confirmed the corruption on an RTX PRO 6000 and proposed
-  the disable-subgroups workaround this fix supersedes.
+  the disable-subgroups workaround this fix supersedes. Discussions #6, #10, and #11
+  report what looks like the same symptom.
 
 ## License
 

@@ -1,0 +1,45 @@
+{
+ "schema": "sgadd-divergent-store-repro/1",
+ "trials": 20,
+ "adapter": {
+  "vendor": "nvidia",
+  "architecture": "blackwell",
+  "subgroupMinSize": 32,
+  "subgroupMaxSize": 128
+ },
+ "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36",
+ "results": {
+  "generic_bare": {
+   "failedTrials": "20/20",
+   "maxRel": 0.207,
+   "firstBad": {
+    "i": 1,
+    "got": 28.450956344604492,
+    "ref": 26.2
+   }
+  },
+  "generic_butterfly": {
+   "failedTrials": "0/20",
+   "maxRel": 7.5e-7
+  },
+  "engineShaped_bare": {
+   "failedTrials": "20/20",
+   "maxRel": 1.68,
+   "firstBad": {
+    "i": 1,
+    "got": 28.61029815673828,
+    "ref": 19.426
+   }
+  },
+  "engineShaped_butterfly": {
+   "failedTrials": "0/20",
+   "maxRel": 0.00000134
+  }
+ },
+ "verdict": {
+  "genericReproduces": true,
+  "engineShapedReproduces": true,
+  "butterflyClean": true
+ },
+ "done": true
+}
