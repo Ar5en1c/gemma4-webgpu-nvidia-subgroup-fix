@@ -12,7 +12,7 @@
 </style>
 </head>
 <body>
-<h1>subgroupAdd-after-divergent-store reproducer <span class="k">— standalone, no model</span></h1>
+<h1>subgroupAdd-after-divergent-store reproducer <span class="k">standalone, no model</span></h1>
 <p class="k">Two ~60-line compute kernels, each with a workgroup of exactly 32 invocations doing
 per-lane partial sums, then a tail that interleaves <b>subgroupAdd</b> reductions with
 lane-divergent <b>if (tid == 0u)</b> stores. Per the WGSL spec every reduction executes in
@@ -345,7 +345,7 @@ async function run() {
                    && out.results.engineShaped_butterfly.failedTrials === `0/${TRIALS}`,
     };
     out.done = true;
-    render(); st('done ✓ — copy the JSON');
+    render(); st('done, copy the JSON');
     const host = qp.get('report');
     if (host) fetch(`http://${host}:8472/save`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: `repro-${out.adapter?.vendor || 'gpu'}.json`, body: JSON.stringify(out, null, 1) }) }).catch(() => {});
