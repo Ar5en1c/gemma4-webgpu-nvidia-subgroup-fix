@@ -1,8 +1,8 @@
-// gemma4-sg-guard.js — portable subgroup-correctness guard for the gemma-4-e2b QAT engine.
+// gemma4-sg-guard.js: portable subgroup-correctness guard for the gemma-4-e2b QAT engine.
 //
 // THE BUG (localized July 11 2026, RTX 5070 / D3D12, real-kernel A/B + mutation lab):
 // the engine's QatMatMul template family emits a BARE `subgroupAdd` in `fn reduce`
-// (no sgExact32 guard — every other kernel family swaps in a 32-lane subgroupShuffleXor
+// (no sgExact32 guard, while every other kernel family swaps in a 32-lane subgroupShuffleXor
 // butterfly on ranged-width adapters). On NVIDIA D3D12 the compiled kernel runs at
 // subgroup_size 32 (measured in-kernel), yet every N_ROWS=2 instantiation returns
 // corrupt sums for the second output row: a WaveActiveSum executed after a lane-
