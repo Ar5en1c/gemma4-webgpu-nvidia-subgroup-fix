@@ -1,0 +1,570 @@
+{
+ "schema": "real-kernel-ab/2",
+ "pairs": [
+  {
+   "label": "DenseGemv",
+   "verdict": "OK",
+   "maxRel": 0,
+   "nans": 0,
+   "firstBad": null
+  },
+  {
+   "label": "QatMatMul",
+   "verdict": "DIVERGENT",
+   "maxRel": 1.95,
+   "nans": 0,
+   "firstBad": {
+    "buf": 0,
+    "i": 1,
+    "a": 401.2957458496094,
+    "b": 39.14267349243164
+   },
+   "nr": 2,
+   "io": "1536->2048",
+   "geomAB": "same",
+   "red": "sgadd",
+   "mut": {
+    "bfly": "OK",
+    "hoist": "OK",
+    "ss": "DIVERGENT(1.95)",
+    "ssMain": 32
+   }
+  },
+  {
+   "label": "QatMatMul",
+   "verdict": "OK",
+   "maxRel": 0,
+   "nans": 0,
+   "firstBad": null,
+   "nr": 1,
+   "io": "1536->256",
+   "geomAB": "same",
+   "red": "sgadd",
+   "mut": {
+    "bfly": "OK",
+    "hoist": "OK",
+    "ss": "OK",
+    "ssMain": 32
+   }
+  },
+  {
+   "label": "Gemma4Attention",
+   "verdict": "OK",
+   "maxRel": 0,
+   "nans": 0,
+   "firstBad": null
+  },
+  {
+   "label": "QatMatMul",
+   "verdict": "DIVERGENT",
+   "maxRel": 1.91,
+   "nans": 0,
+   "firstBad": {
+    "buf": 0,
+    "i": 1,
+    "a": 279.6329345703125,
+    "b": 70.06861114501953
+   },
+   "nr": 2,
+   "io": "2048->1536",
+   "geomAB": "same",
+   "red": "sgadd",
+   "mut": {
+    "bfly": "OK",
+    "hoist": "OK",
+    "ss": "DIVERGENT(1.91)",
+    "ssMain": 32
+   }
+  },
+  {
+   "label": "DecodeGateUpNorm",
+   "verdict": "OK",
+   "maxRel": 0,
+   "nans": 0,
+   "firstBad": null
+  },
+  {
+   "label": "QatMatMul",
+   "verdict": "DIVERGENT",
+   "maxRel": 1.48,
+   "nans": 0,
+   "firstBad": {
+    "buf": 0,
+    "i": 1,
+    "a": 525.8040771484375,
+    "b": 56.96551513671875
+   },
+   "nr": 2,
+   "io": "6144->1536",
+   "geomAB": "same",
+   "red": "sgadd",
+   "mut": {
+    "bfly": "OK",
+    "hoist": "OK",
+    "ss": "DIVERGENT(1.48)",
+    "ssMain": 32
+   }
+  },
+  {
+   "label": "DenseGemv",
+   "verdict": "OK",
+   "maxRel": 0,
+   "nans": 0,
+   "firstBad": null
+  },
+  {
+   "label": "DenseGemv",
+   "verdict": "OK",
+   "maxRel": 0,
+   "nans": 0,
+   "firstBad": null
+  },
+  {
+   "label": "QatMatMul",
+   "verdict": "DIVERGENT",
+   "maxRel": 1.95,
+   "nans": 0,
+   "firstBad": {
+    "buf": 0,
+    "i": 1,
+    "a": 401.2957458496094,
+    "b": 39.14267349243164
+   },
+   "nr": 2,
+   "io": "1536->4096",
+   "geomAB": "same",
+   "red": "sgadd",
+   "mut": {
+    "bfly": "OK",
+    "hoist": "OK",
+    "ss": "DIVERGENT(1.95)",
+    "ssMain": 32
+   }
+  },
+  {
+   "label": "QatMatMul",
+   "verdict": "OK",
+   "maxRel": 0,
+   "nans": 0,
+   "firstBad": null,
+   "nr": 1,
+   "io": "1536->512",
+   "geomAB": "same",
+   "red": "sgadd",
+   "mut": {
+    "bfly": "OK",
+    "hoist": "OK",
+    "ss": "OK",
+    "ssMain": 32
+   }
+  },
+  {
+   "label": "Gemma4Attention",
+   "verdict": "OK",
+   "maxRel": 0,
+   "nans": 0,
+   "firstBad": null
+  },
+  {
+   "label": "QatMatMul",
+   "verdict": "DIVERGENT",
+   "maxRel": 1.92,
+   "nans": 0,
+   "firstBad": {
+    "buf": 0,
+    "i": 1,
+    "a": 351.7548828125,
+    "b": -97.57990264892578
+   },
+   "nr": 2,
+   "io": "4096->1536",
+   "geomAB": "same",
+   "red": "sgadd",
+   "mut": {
+    "bfly": "OK",
+    "hoist": "OK",
+    "ss": "DIVERGENT(1.92)",
+    "ssMain": 32
+   }
+  },
+  {
+   "label": "DecodeGateUpNorm",
+   "verdict": "OK",
+   "maxRel": 0,
+   "nans": 0,
+   "firstBad": null
+  },
+  {
+   "label": "QatMatMul",
+   "verdict": "DIVERGENT",
+   "maxRel": 1.71,
+   "nans": 0,
+   "firstBad": {
+    "buf": 0,
+    "i": 1,
+    "a": 135.0749053955078,
+    "b": 46.20835876464844
+   },
+   "nr": 2,
+   "io": "12288->1536",
+   "geomAB": "same",
+   "red": "sgadd",
+   "mut": {
+    "bfly": "OK",
+    "hoist": "OK",
+    "ss": "DIVERGENT(1.71)",
+    "ssMain": 32
+   }
+  },
+  {
+   "label": "DecodeGateUpNorm",
+   "verdict": "OK",
+   "maxRel": 0,
+   "nans": 0,
+   "firstBad": null
+  },
+  {
+   "label": "DecodeGateUpNorm",
+   "verdict": "OK",
+   "maxRel": 0,
+   "nans": 0,
+   "firstBad": null
+  },
+  {
+   "label": "DecodeGateUpNorm",
+   "verdict": "OK",
+   "maxRel": 0,
+   "nans": 0,
+   "firstBad": null
+  },
+  {
+   "label": "DecodeGateUpNorm",
+   "verdict": "OK",
+   "maxRel": 0,
+   "nans": 0,
+   "firstBad": null
+  },
+  {
+   "label": "DenseGemv",
+   "verdict": "OK",
+   "maxRel": 0,
+   "nans": 0,
+   "firstBad": null
+  },
+  {
+   "label": "DecodeRmsSrq",
+   "verdict": "OK",
+   "maxRel": 1.38e-7,
+   "nans": 0,
+   "firstBad": null
+  },
+  {
+   "label": "DecodeQkvProj",
+   "verdict": "OK",
+   "maxRel": 0,
+   "nans": 0,
+   "firstBad": null
+  },
+  {
+   "label": "Gemma4DecodeAttentionPartial",
+   "verdict": "OK",
+   "maxRel": 0,
+   "nans": 0,
+   "firstBad": null
+  },
+  {
+   "label": "DecodeOprojNorm",
+   "verdict": "OK",
+   "maxRel": 0.00000675,
+   "nans": 0,
+   "firstBad": null
+  },
+  {
+   "label": "DecodeGateUpNormPresrq",
+   "verdict": "OK",
+   "maxRel": 0,
+   "nans": 0,
+   "firstBad": null
+  },
+  {
+   "label": "DecodeDownNormAddFused",
+   "verdict": "OK",
+   "maxRel": 0,
+   "nans": 0,
+   "firstBad": null
+  },
+  {
+   "label": "DecodePleGateCodes",
+   "verdict": "OK",
+   "maxRel": 0,
+   "nans": 0,
+   "firstBad": null
+  },
+  {
+   "label": "DecodePleProjNormCodes",
+   "verdict": "OK",
+   "maxRel": 0.00000462,
+   "nans": 0,
+   "firstBad": null
+  },
+  {
+   "label": "Gemma4DecodeAttentionPartial",
+   "verdict": "OK",
+   "maxRel": 0,
+   "nans": 0,
+   "firstBad": null
+  },
+  {
+   "label": "Gemma4DecodeAttentionPartial",
+   "verdict": "OK",
+   "maxRel": 0,
+   "nans": 0,
+   "firstBad": null
+  },
+  {
+   "label": "Gemma4DecodeAttentionPartial",
+   "verdict": "OK",
+   "maxRel": 0,
+   "nans": 0,
+   "firstBad": null
+  },
+  {
+   "label": "DecodeQkvProj",
+   "verdict": "OK",
+   "maxRel": 0,
+   "nans": 0,
+   "firstBad": null
+  },
+  {
+   "label": "Gemma4DecodeAttentionPartial",
+   "verdict": "OK",
+   "maxRel": 0,
+   "nans": 0,
+   "firstBad": null
+  },
+  {
+   "label": "DecodeOprojNorm",
+   "verdict": "OK",
+   "maxRel": 0.0000223,
+   "nans": 0,
+   "firstBad": null
+  },
+  {
+   "label": "Gemma4DecodeAttentionPartial",
+   "verdict": "OK",
+   "maxRel": 0,
+   "nans": 0,
+   "firstBad": null
+  },
+  {
+   "label": "Gemma4DecodeAttentionPartial",
+   "verdict": "OK",
+   "maxRel": 0,
+   "nans": 0,
+   "firstBad": null
+  },
+  {
+   "label": "Gemma4DecodeAttentionPartial",
+   "verdict": "OK",
+   "maxRel": 0,
+   "nans": 0,
+   "firstBad": null
+  },
+  {
+   "label": "Gemma4DecodeAttentionPartial",
+   "verdict": "OK",
+   "maxRel": 0,
+   "nans": 0,
+   "firstBad": null
+  },
+  {
+   "label": "Gemma4DecodeAttentionPartial",
+   "verdict": "OK",
+   "maxRel": 0,
+   "nans": 0,
+   "firstBad": null
+  },
+  {
+   "label": "Gemma4DecodeAttentionPartial",
+   "verdict": "OK",
+   "maxRel": 0,
+   "nans": 0,
+   "firstBad": null
+  },
+  {
+   "label": "Gemma4DecodeAttentionPartial",
+   "verdict": "OK",
+   "maxRel": 0,
+   "nans": 0,
+   "firstBad": null
+  },
+  {
+   "label": "Gemma4DecodeAttentionPartial",
+   "verdict": "OK",
+   "maxRel": 0,
+   "nans": 0,
+   "firstBad": null
+  },
+  {
+   "label": "QatMatMulPresrq",
+   "verdict": "OK",
+   "maxRel": 0,
+   "nans": 0,
+   "firstBad": null
+  },
+  {
+   "label": "Gemma4DecodeAttentionPartial",
+   "verdict": "OK",
+   "maxRel": 0,
+   "nans": 0,
+   "firstBad": null
+  },
+  {
+   "label": "DecodeGateUpNormPresrq",
+   "verdict": "OK",
+   "maxRel": 0,
+   "nans": 0,
+   "firstBad": null
+  },
+  {
+   "label": "DecodeDownNormAddFused",
+   "verdict": "OK",
+   "maxRel": 0,
+   "nans": 0,
+   "firstBad": null
+  },
+  {
+   "label": "Gemma4DecodeAttentionPartial",
+   "verdict": "OK",
+   "maxRel": 0,
+   "nans": 0,
+   "firstBad": null
+  },
+  {
+   "label": "Gemma4DecodeAttentionPartial",
+   "verdict": "OK",
+   "maxRel": 0,
+   "nans": 0,
+   "firstBad": null
+  },
+  {
+   "label": "Gemma4DecodeAttentionPartial",
+   "verdict": "OK",
+   "maxRel": 0,
+   "nans": 0,
+   "firstBad": null
+  },
+  {
+   "label": "QatMatMulPresrq",
+   "verdict": "OK",
+   "maxRel": 0,
+   "nans": 0,
+   "firstBad": null
+  },
+  {
+   "label": "Gemma4DecodeAttentionPartial",
+   "verdict": "OK",
+   "maxRel": 0,
+   "nans": 0,
+   "firstBad": null
+  },
+  {
+   "label": "Gemma4DecodeAttentionPartial",
+   "verdict": "OK",
+   "maxRel": 0,
+   "nans": 0,
+   "firstBad": null
+  },
+  {
+   "label": "Gemma4DecodeAttentionPartial",
+   "verdict": "OK",
+   "maxRel": 0,
+   "nans": 0,
+   "firstBad": null
+  },
+  {
+   "label": "Gemma4DecodeAttentionPartial",
+   "verdict": "OK",
+   "maxRel": 0,
+   "nans": 0,
+   "firstBad": null
+  },
+  {
+   "label": "Gemma4DecodeAttentionPartial",
+   "verdict": "OK",
+   "maxRel": 0,
+   "nans": 0,
+   "firstBad": null
+  },
+  {
+   "label": "Gemma4DecodeAttentionPartial",
+   "verdict": "OK",
+   "maxRel": 0,
+   "nans": 0,
+   "firstBad": null
+  },
+  {
+   "label": "Gemma4DecodeAttentionPartial",
+   "verdict": "OK",
+   "maxRel": 0,
+   "nans": 0,
+   "firstBad": null
+  },
+  {
+   "label": "Gemma4DecodeAttentionPartial",
+   "verdict": "OK",
+   "maxRel": 0,
+   "nans": 0,
+   "firstBad": null
+  },
+  {
+   "label": "Gemma4DecodeAttentionPartial",
+   "verdict": "OK",
+   "maxRel": 0,
+   "nans": 0,
+   "firstBad": null
+  }
+ ],
+ "unpairedA": [
+  "RMSNorm",
+  "RMSNorm",
+  "RMSNorm"
+ ],
+ "unpairedB": [],
+ "modulesA": 111,
+ "modulesB": 111,
+ "pairsToTest": 59,
+ "adapter": {
+  "vendor": "nvidia",
+  "architecture": "blackwell"
+ },
+ "summary": {
+  "OK": 53,
+  "DIVERGENT": 6
+ },
+ "divergent": [
+  "QatMatMul",
+  "QatMatMul",
+  "QatMatMul",
+  "QatMatMul",
+  "QatMatMul",
+  "QatMatMul"
+ ],
+ "mutSummary": {
+  "bfly": {
+   "OK": 8
+  },
+  "hoist": {
+   "OK": 8
+  },
+  "ss": {
+   "DIVERGENT(1.95)": 2,
+   "OK": 2,
+   "DIVERGENT(1.91)": 1,
+   "DIVERGENT(1.48)": 1,
+   "DIVERGENT(1.92)": 1,
+   "DIVERGENT(1.71)": 1
+  }
+ },
+ "done": true
+}

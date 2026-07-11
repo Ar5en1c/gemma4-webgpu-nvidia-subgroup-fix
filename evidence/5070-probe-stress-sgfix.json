@@ -1,0 +1,98 @@
+{
+ "schema": "gemma4-gpu-probe/1",
+ "steps": [
+  "adapter",
+  "loaded",
+  "run1",
+  "run2",
+  "stress1",
+  "stress2",
+  "done"
+ ],
+ "adapter": {
+  "vendor": "nvidia",
+  "architecture": "blackwell",
+  "device": "",
+  "description": "",
+  "subgroupMinSize": 32,
+  "subgroupMaxSize": 128
+ },
+ "adapterMode": "high-performance",
+ "tag": "nvidia-blackwell-high-performance-sgfix",
+ "features": {
+  "shaderF16": true,
+  "subgroups": true,
+  "timestampQuery": true,
+  "subgroupMatrix": false
+ },
+ "wgslLanguageFeatures": [
+  "immediate_address_space",
+  "linear_indexing",
+  "packed_4x8_integer_dot_product",
+  "pointer_composite_access",
+  "readonly_and_readwrite_storage_textures",
+  "subgroup_id",
+  "subgroup_uniformity",
+  "texture_and_sampler_let",
+  "uniform_buffer_standard_layout",
+  "unrestricted_pointer_parameters"
+ ],
+ "dp4aAvailable": true,
+ "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36",
+ "hardwareConcurrency": 28,
+ "deviceMemoryGB": 32,
+ "subgroupsDisabledRequest": false,
+ "sgGuard": {
+  "mode": "patched-sg",
+  "selfTest": {
+   "bare": "FAIL(1.80e+0)",
+   "butterfly": "PASS"
+  }
+ },
+ "loadSeconds": 2.8,
+ "sgGuardPatched": 0,
+ "engineDeviceInfo": {
+  "vendor": "nvidia",
+  "architecture": "blackwell",
+  "device": "",
+  "description": "",
+  "isFallbackAdapter": false,
+  "subgroupMinSize": 32,
+  "subgroupMaxSize": 128,
+  "features": {
+   "shaderF16": true,
+   "subgroups": true,
+   "subgroupMatrix": false,
+   "timestampQuery": true
+  }
+ },
+ "subgroupsActuallyActive": true,
+ "run1": {
+  "ttftSec": 1.92,
+  "decodeTokPerSec": 117.2,
+  "tokens": 26
+ },
+ "run2": {
+  "ttftSec": 0.63,
+  "decodeTokPerSec": 219.9,
+  "tokens": 26
+ },
+ "stress1": {
+  "ttftSec": 1.86,
+  "decodeTokPerSec": 223.4,
+  "tokens": 78,
+  "outputChars": 321,
+  "repetitionLoopDetected": false,
+  "tail": "e late afternoon. The entire image captures a peaceful, yet active, moment in the natural setting.\n\n**Distinct Nouns:**\n\n1. Fox\n2. Dog\n3. River\n4. Mill\n5. Light"
+ },
+ "stress2": {
+  "ttftSec": 1.87,
+  "decodeTokPerSec": 223.3,
+  "tokens": 78,
+  "outputChars": 321,
+  "repetitionLoopDetected": false,
+  "tail": "e late afternoon. The entire image captures a peaceful, yet active, moment in the natural setting.\n\n**Distinct Nouns:**\n\n1. Fox\n2. Dog\n3. River\n4. Mill\n5. Light"
+ },
+ "identityText": "## Photosynthesis Explained\n\nPhotosynthesis is the fundamental biochemical process by which plants, algae, and some bacteria convert light energy, typically from the sun, into chemical energy in the form of glucose (sugar). This complex process primarily occurs within the chloroplasts of plant cells, where the green pigment chlorophyll absorbs light energy. The",
+ "done": true
+}

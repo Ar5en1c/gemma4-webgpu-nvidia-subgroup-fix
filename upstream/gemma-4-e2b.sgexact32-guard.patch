@@ -1,0 +1,147 @@
+--- gemma4-kernels-lab/xenova-gemma4-kernels-src/gemma-4-e2b.js	2026-07-06 01:27:22
++++ gemma4-kernels-lab/upstream/gemma-4-e2b.patched-sg-guard.js	2026-07-11 15:13:03
+@@ -1469,7 +1469,17 @@
+ 
+ fn reduce(value: f32, tid: u32) -> f32 {
+ {% if useSubgroups %}
++{% if sgExact32 %}
+   return subgroupAdd(value);
++{% else %}
++  var x = value;
++  x = x + subgroupShuffleXor(x, 1u);
++  x = x + subgroupShuffleXor(x, 2u);
++  x = x + subgroupShuffleXor(x, 4u);
++  x = x + subgroupShuffleXor(x, 8u);
++  x = x + subgroupShuffleXor(x, 16u);
++  return x;
++{% endif %}
+ {% else %}
+   red[tid] = value;
+   workgroupBarrier();
+@@ -2150,7 +2160,17 @@
+ 
+ fn reduce_sum(value: f32, tid: u32) -> f32 {
+ {% if useSubgroups %}
++{% if sgExact32 %}
+   return subgroupAdd(value);
++{% else %}
++  var x = value;
++  x = x + subgroupShuffleXor(x, 1u);
++  x = x + subgroupShuffleXor(x, 2u);
++  x = x + subgroupShuffleXor(x, 4u);
++  x = x + subgroupShuffleXor(x, 8u);
++  x = x + subgroupShuffleXor(x, 16u);
++  return x;
++{% endif %}
+ {% else %}
+   partial[tid] = value;
+   workgroupBarrier();
+@@ -2904,8 +2924,18 @@
+ 
+ fn reduce(value: f32, tid: u32) -> f32 {
+ {% if useSubgroups %}
++{% if sgExact32 %}
+   return subgroupAdd(value);
+ {% else %}
++  var x = value;
++  x = x + subgroupShuffleXor(x, 1u);
++  x = x + subgroupShuffleXor(x, 2u);
++  x = x + subgroupShuffleXor(x, 4u);
++  x = x + subgroupShuffleXor(x, 8u);
++  x = x + subgroupShuffleXor(x, 16u);
++  return x;
++{% endif %}
++{% else %}
+   red[tid] = value;
+   workgroupBarrier();
+   var stride: u32 = WG / 2u;
+@@ -3014,7 +3044,17 @@
+ 
+ fn reduce(value: f32, tid: u32) -> f32 {
+ {% if useSubgroups %}
++{% if sgExact32 %}
+   return subgroupAdd(value);
++{% else %}
++  var x = value;
++  x = x + subgroupShuffleXor(x, 1u);
++  x = x + subgroupShuffleXor(x, 2u);
++  x = x + subgroupShuffleXor(x, 4u);
++  x = x + subgroupShuffleXor(x, 8u);
++  x = x + subgroupShuffleXor(x, 16u);
++  return x;
++{% endif %}
+ {% else %}
+   red[tid] = value;
+   workgroupBarrier();
+@@ -3636,7 +3676,17 @@
+ 
+ fn reduce(value: f32, tid: u32) -> f32 {
+ {% if useSubgroups %}
++{% if sgExact32 %}
+   return subgroupAdd(value);
++{% else %}
++  var x = value;
++  x = x + subgroupShuffleXor(x, 1u);
++  x = x + subgroupShuffleXor(x, 2u);
++  x = x + subgroupShuffleXor(x, 4u);
++  x = x + subgroupShuffleXor(x, 8u);
++  x = x + subgroupShuffleXor(x, 16u);
++  return x;
++{% endif %}
+ {% else %}
+   pQA[tid] = value;
+   workgroupBarrier();
+@@ -4092,7 +4142,17 @@
+ 
+ fn reduce(value: f32, tid: u32) -> f32 {
+ {% if useSubgroups %}
++{% if sgExact32 %}
+   return subgroupAdd(value);
++{% else %}
++  var x = value;
++  x = x + subgroupShuffleXor(x, 1u);
++  x = x + subgroupShuffleXor(x, 2u);
++  x = x + subgroupShuffleXor(x, 4u);
++  x = x + subgroupShuffleXor(x, 8u);
++  x = x + subgroupShuffleXor(x, 16u);
++  return x;
++{% endif %}
+ {% else %}
+   red[tid] = value;
+   workgroupBarrier();
+@@ -4963,7 +5023,17 @@
+ 
+ fn reduce(value: f32, tid: u32) -> f32 {
+ {% if useSubgroups %}
++{% if sgExact32 %}
+   return subgroupAdd(value);
++{% else %}
++  var x = value;
++  x = x + subgroupShuffleXor(x, 1u);
++  x = x + subgroupShuffleXor(x, 2u);
++  x = x + subgroupShuffleXor(x, 4u);
++  x = x + subgroupShuffleXor(x, 8u);
++  x = x + subgroupShuffleXor(x, 16u);
++  return x;
++{% endif %}
+ {% else %}
+   red[tid] = value;
+   workgroupBarrier();
+@@ -5094,7 +5164,17 @@
+ 
+ fn reduce(value: f32, tid: u32) -> f32 {
+ {% if useSubgroups %}
++{% if sgExact32 %}
+   return subgroupAdd(value);
++{% else %}
++  var x = value;
++  x = x + subgroupShuffleXor(x, 1u);
++  x = x + subgroupShuffleXor(x, 2u);
++  x = x + subgroupShuffleXor(x, 4u);
++  x = x + subgroupShuffleXor(x, 8u);
++  x = x + subgroupShuffleXor(x, 16u);
++  return x;
++{% endif %}
+ {% else %}
+   pQA[tid] = value;
+   workgroupBarrier();

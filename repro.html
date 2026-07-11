@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>WebGPU subgroupAdd-after-divergent-store reproducer</title>
+<style>
+  body { background:#0e1116; color:#cdd5df; font:13px/1.6 ui-monospace,Menlo,monospace; margin:24px; max-width:940px; }
+  h1 { font-size:15px; } .k { color:#8b96a5; }
+  button { background:#b3573f; color:#fff; border:0; border-radius:8px; padding:10px 18px; font-weight:600; cursor:pointer; font-size:14px; }
+  pre { white-space:pre-wrap; word-break:break-word; background:#151a21; border:1px solid #232a33; border-radius:8px; padding:12px; margin-top:12px; }
+  #status { color:#f0c674; margin-left:12px; }
+</style>
+</head>
+<body>
+<h1>subgroupAdd-after-divergent-store reproducer <span class="k">— standalone, no model</span></h1>
+<p class="k">Two ~60-line compute kernels, each with a workgroup of exactly 32 invocations doing
+per-lane partial sums, then a tail that interleaves <b>subgroupAdd</b> reductions with
+lane-divergent <b>if (tid == 0u)</b> stores. Per the WGSL spec every reduction executes in
+uniform control flow and must sum all 32 lanes. Each kernel runs with the bare subgroupAdd
+and with a 32-lane subgroupShuffleXor butterfly, N trials each, against a CPU reference.
+Takes ~2 seconds. Copy the JSON when done.</p>
+<button id="go">Run reproducer</button><span id="status">idle</span>
+<pre id="out">results will appear here</pre>
+
+<script type="module">
+const $ = id => document.getElementById(id);
+const qp = new URLSearchParams(location.search);
+const TRIALS = Math.max(1, Math.min(200, +(qp.get('trials') ?? 20)));
+const out = { schema:'sgadd-divergent-store-repro/1', trials: TRIALS };
+const render = () => $('out').textContent = JSON.stringify(out, null, 1);
+const st = m => $('status').textContent = m;
+
+const mulberry32 = (s) => () => { s |= 0; s = (s + 0x6D2B79F5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+
+const BARE = `fn reduce(value: f32, tid: u32) -> f32 {
+  return subgroupAdd(value);
+}`;
+const BFLY = `fn reduce(value: f32, tid: u32) -> f32 {
+  var x = value;
+  x = x + subgroupShuffleXor(x, 1u);
+  x = x + subgroupShuffleXor(x, 2u);
+  x = x + subgroupShuffleXor(x, 4u);
+  x = x + subgroupShuffleXor(x, 8u);
+  x = x + subgroupShuffleXor(x, 16u);
+  return x;
+}`;
+
+// ---------------------------------------------------------------------------------------
+// GENERIC kernel: plain float weighted sums. Structure of the failing pattern and nothing
+// else: uniform strided K-loop; per block m: reduce(sumA), then two sub-blocks each doing
+// { reduce(sumQ) ; if (tid==0) store }. Two blocks, two rows per workgroup.
+// ---------------------------------------------------------------------------------------
+const GENERIC = (reduceFn) => `enable subgroups;
+@group(0) @binding(0) var<storage, read> xin: array<f32>;
+@group(0) @binding(1) var<storage, read> win: array<f32>;
+@group(0) @binding(2) var<storage, read_write> out: array<f32>;
+
+const K: u32 = 512u;
+const WG: u32 = 32u;
+const N_ROWS: u32 = 2u;
+const M: u32 = 2u;
+const M_TILE: u32 = 2u;
+const GRID_X: u32 = 2u;
+const OUT_ROWS: u32 = 4u;
+
+${reduceFn}
+
+@compute @workgroup_size(32, 1, 1)
+fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>) {
+  let wgId = wg.y * GRID_X + wg.x;
+  let rowBase = wgId * N_ROWS;
+  if (rowBase >= OUT_ROWS) { return; }
+  let tid = lid.x;
+  let mStart = wg.z * M_TILE;
+  let mOk0 = mStart + 0u < M;
+  var sumA_0: f32 = 0.0;
+  var sumQ_0_0: f32 = 0.0;
+  var sumQ_0_1: f32 = 0.0;
+  let mOk1 = mStart + 1u < M;
+  var sumA_1: f32 = 0.0;
+  var sumQ_1_0: f32 = 0.0;
+  var sumQ_1_1: f32 = 0.0;
+  var k: u32 = tid;
+  loop {
+    if (k >= K) { break; }
+    let w0 = win[(rowBase + 0u) * K + k];
+    let w1 = win[(rowBase + 1u) * K + k];
+    if (mOk0) {
+      let a = xin[0u * K + k];
+      sumA_0 = sumA_0 + a;
+      sumQ_0_0 = sumQ_0_0 + w0 * a;
+      sumQ_0_1 = sumQ_0_1 + w1 * a;
+    }
+    if (mOk1) {
+      let a = xin[1u * K + k];
+      sumA_1 = sumA_1 + a;
+      sumQ_1_0 = sumQ_1_0 + w0 * a;
+      sumQ_1_1 = sumQ_1_1 + w1 * a;
+    }
+    k = k + WG;
+  }
+  if (mOk0) {
+    let rA0 = reduce(sumA_0, tid);
+    {
+      let r = reduce(sumQ_0_0, tid);
+      let o = rowBase + 0u;
+      if (tid == 0u && o < OUT_ROWS) { out[0u * OUT_ROWS + o] = r - 8.0 * rA0; }
+    }
+    {
+      let r = reduce(sumQ_0_1, tid);
+      let o = rowBase + 1u;
+      if (tid == 0u && o < OUT_ROWS) { out[0u * OUT_ROWS + o] = r - 8.0 * rA0; }
+    }
+  }
+  if (mOk1) {
+    let rA1 = reduce(sumA_1, tid);
+    {
+      let r = reduce(sumQ_1_0, tid);
+      let o = rowBase + 0u;
+      if (tid == 0u && o < OUT_ROWS) { out[1u * OUT_ROWS + o] = r - 8.0 * rA1; }
+    }
+    {
+      let r = reduce(sumQ_1_1, tid);
+      let o = rowBase + 1u;
+      if (tid == 0u && o < OUT_ROWS) { out[1u * OUT_ROWS + o] = r - 8.0 * rA1; }
+    }
+  }
+}
+`;
+
+// ---------------------------------------------------------------------------------------
+// ENGINE-SHAPED kernel: same tail pattern with the 4-bit nibble unpack that the affected
+// production kernel (a weight-only-quantized matmul) performs in its K-loop.
+// ---------------------------------------------------------------------------------------
+const QAT = (reduceFn) => `enable subgroups;
+@group(0) @binding(0) var<storage, read> a: array<vec4<f32>>;
+@group(0) @binding(1) var<storage, read> bits_buf: array<u32>;
+@group(0) @binding(2) var<storage, read_write> out: array<f32>;
+
+const M: u32 = 2u;
+const M_TILE: u32 = 2u;
+const IN_FEATURES: u32 = 512u;
+const OUT_FEATURES: u32 = 4u;
+const CHUNKS: u32 = 2u;
+const WORDS_PER_ROW: u32 = 64u;
+const ZP: f32 = 8.0;
+const GRID_X: u32 = 2u;
+const WG: u32 = 32u;
+const N_ROWS: u32 = 2u;
+
+${reduceFn}
+
+@compute @workgroup_size(32, 1, 1)
+fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>) {
+  let wgId = wg.y * GRID_X + wg.x;
+  let rowBase = wgId * N_ROWS;
+  if (rowBase >= OUT_FEATURES) { return; }
+  let tid = lid.x;
+  let mStart = wg.z * M_TILE;
+  let mOk0 = mStart + 0u < M;
+  var sumA_0: f32 = 0.0;
+  var sumQA_0_0: f32 = 0.0;
+  var sumQA_0_1: f32 = 0.0;
+  let mOk1 = mStart + 1u < M;
+  var sumA_1: f32 = 0.0;
+  var sumQA_1_0: f32 = 0.0;
+  var sumQA_1_1: f32 = 0.0;
+  var w: u32 = tid;
+  loop {
+    if (w >= WORDS_PER_ROW) { break; }
+    var packed0: u32 = 0u;
+    if (rowBase + 0u < OUT_FEATURES) { packed0 = bits_buf[(rowBase + 0u) * WORDS_PER_ROW + w]; }
+    let lo0 = vec4<f32>(unpack4xU8(packed0 & 0x0F0F0F0Fu));
+    let hi0 = vec4<f32>(unpack4xU8((packed0 >> 4u) & 0x0F0F0F0Fu));
+    let q0_0 = vec4<f32>(lo0.x, hi0.x, lo0.y, hi0.y);
+    let q0_1 = vec4<f32>(lo0.z, hi0.z, lo0.w, hi0.w);
+    var packed1: u32 = 0u;
+    if (rowBase + 1u < OUT_FEATURES) { packed1 = bits_buf[(rowBase + 1u) * WORDS_PER_ROW + w]; }
+    let lo1 = vec4<f32>(unpack4xU8(packed1 & 0x0F0F0F0Fu));
+    let hi1 = vec4<f32>(unpack4xU8((packed1 >> 4u) & 0x0F0F0F0Fu));
+    let q1_0 = vec4<f32>(lo1.x, hi1.x, lo1.y, hi1.y);
+    let q1_1 = vec4<f32>(lo1.z, hi1.z, lo1.w, hi1.w);
+    if (mOk0) {
+      let b = (mStart + 0u) * (IN_FEATURES / 4u) + w * CHUNKS;
+      let a0 = vec4<f32>(a[b + 0u]);
+      sumA_0 = sumA_0 + a0.x + a0.y + a0.z + a0.w;
+      sumQA_0_0 = sumQA_0_0 + dot(q0_0, a0);
+      sumQA_0_1 = sumQA_0_1 + dot(q1_0, a0);
+      let a1 = vec4<f32>(a[b + 1u]);
+      sumA_0 = sumA_0 + a1.x + a1.y + a1.z + a1.w;
+      sumQA_0_0 = sumQA_0_0 + dot(q0_1, a1);
+      sumQA_0_1 = sumQA_0_1 + dot(q1_1, a1);
+    }
+    if (mOk1) {
+      let b = (mStart + 1u) * (IN_FEATURES / 4u) + w * CHUNKS;
+      let a0 = vec4<f32>(a[b + 0u]);
+      sumA_1 = sumA_1 + a0.x + a0.y + a0.z + a0.w;
+      sumQA_1_0 = sumQA_1_0 + dot(q0_0, a0);
+      sumQA_1_1 = sumQA_1_1 + dot(q1_0, a0);
+      let a1 = vec4<f32>(a[b + 1u]);
+      sumA_1 = sumA_1 + a1.x + a1.y + a1.z + a1.w;
+      sumQA_1_0 = sumQA_1_0 + dot(q0_1, a1);
+      sumQA_1_1 = sumQA_1_1 + dot(q1_1, a1);
+    }
+    w = w + WG;
+  }
+  if (mOk0) {
+    let rA0 = reduce(sumA_0, tid);
+    {
+      let rQA = reduce(sumQA_0_0, tid);
+      let o = rowBase + 0u;
+      if (tid == 0u && o < OUT_FEATURES) { out[(mStart + 0u) * OUT_FEATURES + o] = rQA - ZP * rA0; }
+    }
+    {
+      let rQA = reduce(sumQA_0_1, tid);
+      let o = rowBase + 1u;
+      if (tid == 0u && o < OUT_FEATURES) { out[(mStart + 0u) * OUT_FEATURES + o] = rQA - ZP * rA0; }
+    }
+  }
+  if (mOk1) {
+    let rA1 = reduce(sumA_1, tid);
+    {
+      let rQA = reduce(sumQA_1_0, tid);
+      let o = rowBase + 0u;
+      if (tid == 0u && o < OUT_FEATURES) { out[(mStart + 1u) * OUT_FEATURES + o] = rQA - ZP * rA1; }
+    }
+    {
+      let rQA = reduce(sumQA_1_1, tid);
+      let o = rowBase + 1u;
+      if (tid == 0u && o < OUT_FEATURES) { out[(mStart + 1u) * OUT_FEATURES + o] = rQA - ZP * rA1; }
+    }
+  }
+}
+`;
+
+// CPU references (f64)
+function refGeneric(xF, wF) {
+  const K = 512, R = 4, ref = new Float64Array(2 * R);
+  for (let m = 0; m < 2; m++) for (let o = 0; o < R; o++) {
+    let q = 0, s = 0;
+    for (let k = 0; k < K; k++) { const a = xF[m * K + k]; q += wF[o * K + k] * a; s += a; }
+    ref[m * R + o] = q - 8 * s;
+  }
+  return ref;
+}
+function refQat(aF, bitsU) {
+  const K = 512, R = 4, W = 64, ref = new Float64Array(2 * R);
+  const q = (o, k) => { const word = bitsU[o * W + (k >> 3)], v = k & 7, byte = (word >>> ((v >> 1) * 8)) & 0xFF;
+    return (v & 1) ? (byte >>> 4) & 15 : byte & 15; };
+  for (let m = 0; m < 2; m++) for (let o = 0; o < R; o++) {
+    let qa = 0, s = 0;
+    for (let k = 0; k < K; k++) { const a = aF[m * K + k]; qa += q(o, k) * a; s += a; }
+    ref[m * R + o] = qa - 8 * s;
+  }
+  return ref;
+}
+
+async function runKernel(dev, code, buffers, outLen) {
+  const mod = dev.createShaderModule({ code });
+  const info = await mod.getCompilationInfo();
+  const errs = info.messages.filter(m => m.type === 'error');
+  if (errs.length) return { err: 'compile: ' + errs[0].message.slice(0, 120) };
+  const pipe = dev.createComputePipeline({ layout: 'auto', compute: { module: mod, entryPoint: 'main' } });
+  const gpuBufs = buffers.map(arr => { const b = dev.createBuffer({ size: arr.byteLength,
+    usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
+    dev.queue.writeBuffer(b, 0, arr); return b; });
+  const bg = dev.createBindGroup({ layout: pipe.getBindGroupLayout(0),
+    entries: gpuBufs.map((b, i) => ({ binding: i, resource: { buffer: b } })) });
+  dev.pushErrorScope('validation'); dev.pushErrorScope('internal');
+  const enc = dev.createCommandEncoder(); const pass = enc.beginComputePass();
+  pass.setPipeline(pipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(2, 1, 1); pass.end();
+  const staging = dev.createBuffer({ size: outLen * 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+  enc.copyBufferToBuffer(gpuBufs[gpuBufs.length - 1], 0, staging, 0, outLen * 4);
+  dev.queue.submit([enc.finish()]);
+  await dev.queue.onSubmittedWorkDone();
+  const eInt = await dev.popErrorScope(), eVal = await dev.popErrorScope();
+  if (eVal || eInt) { gpuBufs.forEach(b => b.destroy()); staging.destroy(); return { err: 'gpu: ' + (eVal || eInt).message.slice(0, 120) }; }
+  await staging.mapAsync(GPUMapMode.READ);
+  const got = new Float32Array(staging.getMappedRange().slice(0));
+  staging.unmap(); staging.destroy(); gpuBufs.forEach(b => b.destroy());
+  return { got };
+}
+
+function compare(got, ref) {
+  let maxRel = 0, firstBad = null;
+  for (let i = 0; i < ref.length; i++) {
+    const denom = Math.max(Math.abs(ref[i]), Math.abs(got[i]), 1e-3);
+    const rel = Math.abs(got[i] - ref[i]) / denom;
+    if (rel > maxRel) { maxRel = rel; if (rel > 1e-3 && !firstBad) firstBad = { i, got: got[i], ref: +ref[i].toFixed(4) }; }
+  }
+  return { pass: maxRel < 1e-3, maxRel, firstBad };
+}
+
+async function trial(dev, name, codeFn, reduceFn, buffers, ref) {
+  const r = await runKernel(dev, codeFn(reduceFn), buffers, ref.length);
+  if (r.err) return { pass: false, err: r.err };
+  return compare(r.got, ref);
+}
+
+async function run() {
+  $('go').disabled = true;
+  try {
+    if (!navigator.gpu) { out.error = 'no WebGPU'; render(); return; }
+    const ad = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+    out.adapter = { vendor: ad.info?.vendor, architecture: ad.info?.architecture,
+      subgroupMinSize: ad.info?.subgroupMinSize, subgroupMaxSize: ad.info?.subgroupMaxSize };
+    out.userAgent = navigator.userAgent;
+    if (!ad.features.has('subgroups')) { out.error = 'adapter lacks subgroups feature'; render(); return; }
+    const dev = await ad.requestDevice({ requiredFeatures: ['subgroups'] });
+
+    const rnd = mulberry32(0xC0FFEE);
+    const K = 512;
+    const xF = new Float32Array(2 * K); for (let i = 0; i < xF.length; i++) xF[i] = rnd() * 2 - 1;
+    const wF = new Float32Array(4 * K); for (let i = 0; i < wF.length; i++) wF[i] = rnd() * 2 - 1;
+    const bitsU = new Uint32Array(4 * 64); for (let i = 0; i < bitsU.length; i++) bitsU[i] = (rnd() * 4294967296) >>> 0;
+    const gRef = refGeneric(xF, wF), qRef = refQat(xF, bitsU);
+    const zeros = () => new Float32Array(8);
+
+    const CASES = [
+      ['generic_bare',      GENERIC, BARE, [xF, wF, zeros()], gRef],
+      ['generic_butterfly', GENERIC, BFLY, [xF, wF, zeros()], gRef],
+      ['engineShaped_bare',      QAT, BARE, [xF, bitsU, zeros()], qRef],
+      ['engineShaped_butterfly', QAT, BFLY, [xF, bitsU, zeros()], qRef],
+    ];
+    out.results = {};
+    for (const [name, codeFn, reduceFn, buffers, ref] of CASES) {
+      st(name + '…');
+      let fails = 0, maxRel = 0, firstBad = null, err = null;
+      for (let t = 0; t < TRIALS; t++) {
+        const r = await trial(dev, name, codeFn, reduceFn, buffers.map(b => b.slice ? b.slice(0) : b), ref);
+        if (r.err) { err = r.err; fails++; continue; }
+        if (!r.pass) { fails++; if (!firstBad) firstBad = r.firstBad; }
+        maxRel = Math.max(maxRel, r.maxRel);
+      }
+      out.results[name] = { failedTrials: `${fails}/${TRIALS}`, maxRel: +maxRel.toExponential(2),
+        ...(firstBad ? { firstBad } : {}), ...(err ? { err } : {}) };
+      render();
+    }
+    const g = out.results.generic_bare, q = out.results.engineShaped_bare;
+    out.verdict = {
+      genericReproduces: g.failedTrials !== `0/${TRIALS}`,
+      engineShapedReproduces: q.failedTrials !== `0/${TRIALS}`,
+      butterflyClean: out.results.generic_butterfly.failedTrials === `0/${TRIALS}`
+                   && out.results.engineShaped_butterfly.failedTrials === `0/${TRIALS}`,
+    };
+    out.done = true;
+    render(); st('done ✓ — copy the JSON');
+    const host = qp.get('report');
+    if (host) fetch(`http://${host}:8472/save`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: `repro-${out.adapter?.vendor || 'gpu'}.json`, body: JSON.stringify(out, null, 1) }) }).catch(() => {});
+  } catch (e) { out.error = String(e?.message || e); out.stack = String(e?.stack || '').slice(0, 300); st('error'); render(); }
+}
+$('go').onclick = run;
+if (qp.get('auto') === '1') run();
+render();
+</script>
+</body>
+</html>

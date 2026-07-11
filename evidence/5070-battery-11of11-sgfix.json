@@ -1,0 +1,149 @@
+{
+  "meta": {
+    "version": "v4-f32-mode",
+    "forcedF32": false,
+    "device": {
+      "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 5070 (0x00002F04) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "shaderF16": true,
+      "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36"
+    },
+    "sgGuard": {
+      "mode": "patched-sg",
+      "selfTest": {
+        "bare": "FAIL(1.80e+0)",
+        "butterfly": "PASS"
+      }
+    },
+    "sgGuardPatched": 0,
+    "loadSeconds": 4.1,
+    "kernels": 27,
+    "timestamp": "2026-07-11T19:48:23.979Z"
+  },
+  "records": [
+    {
+      "id": "score_ios_narrative_CONTROL",
+      "cat": "Score · iOS · NARRATIVE control (reproduce honest ~6/10)",
+      "ttftMs": 1318,
+      "tokPerSec": 225.8,
+      "totalMs": 4246,
+      "tokens": 662,
+      "score": 65,
+      "verdict": "INFO",
+      "detail": "score≈65/100 · surfaces gaps ✓",
+      "outputPreview": "## Match Score: 65/100\n\nHere is an honest assessment of the candidate's fit for the Lead iOS Engineer role at Bumble BFF.\n\n---\n\n### Analysis\n\n**Strengths:**\n\n* **Strong iOS Foundation:** The candidate has direct, relevant experience as an iOS Developer III at Walmart and has a solid background in Sw"
+    },
+    {
+      "id": "score_ios_json_honest",
+      "cat": "Score · iOS · JSON honest (full ctx + reasoning)",
+      "ttftMs": 1348,
+      "tokPerSec": 214.8,
+      "totalMs": 1836,
+      "tokens": 106,
+      "score": 55,
+      "verdict": "PASS",
+      "detail": "overall=55, sen=50, 1 gaps",
+      "outputPreview": "{\"roleFit\":65,\"skillsFit\":75,\"seniorityFit\":50,\"overall\":55,\"gaps\":[\"Lacks explicit 6+ years of *production* iOS experience in a large, established codebase; experience is heavily weighted towards recent/startup/academic projects and specific AI/full-stack work.\"],\"reason\":\"The candidate has strong "
+    },
+    {
+      "id": "score_data_json_honest",
+      "cat": "Score · Data Analyst · JSON honest (wrong fit)",
+      "ttftMs": 1160,
+      "tokPerSec": 214.1,
+      "totalMs": 1618,
+      "tokens": 99,
+      "score": 35,
+      "verdict": "PASS",
+      "detail": "overall=35, role=30",
+      "outputPreview": "{\"roleFit\":30,\"skillsFit\":40,\"seniorityFit\":30,\"overall\":35,\"gaps\":[\"Lack of explicit experience with dbt, Snowflake/BigQuery/Redshift, A/B testing frameworks, and formal business metric definition/communication.\"],\"reason\":\"The candidate has strong full-stack and AI engineering skills but lacks dir"
+    },
+    {
+      "id": "freetext_ai_fluency_v2",
+      "cat": "Free-text · AI-fluency (answer-only prompt)",
+      "ttftMs": 819,
+      "tokPerSec": 214.5,
+      "totalMs": 1234,
+      "tokens": 90,
+      "verdict": "PASS",
+      "detail": "grounded, first-person, ~3 sentences",
+      "outputPreview": "I frequently use AI tools like large language models for accelerating complex coding tasks, such as generating boilerplate code, debugging tricky logic, and rapidly prototyping RAG pipelines. For example, I leveraged AI assistants to significantly speed up the initial setup and fine-tuning of the pr"
+    },
+    {
+      "id": "workauth_reasoned",
+      "cat": "Work-auth · with reasoning allowed (thinking ON)",
+      "ttftMs": 157,
+      "tokPerSec": 135.8,
+      "totalMs": 216,
+      "tokens": 9,
+      "verdict": "PASS",
+      "detail": "Q1=Yes Q2=No (thinking rescued it)",
+      "outputPreview": "Q1: Yes  Q2: No"
+    },
+    {
+      "id": "json_extract",
+      "cat": "Strict JSON · contact extraction (full resume)",
+      "ttftMs": 160,
+      "tokPerSec": 228,
+      "totalMs": 524,
+      "tokens": 84,
+      "verdict": "PASS",
+      "detail": "clean raw JSON, all fields",
+      "outputPreview": "{\"full_name\": \"Kuldeep Singh\", \"email\": \"[redacted]\", \"phone\": \"[redacted]\", \"location\": \"Chicago, IL\", \"linkedin_url\": \"linkedin.com/in/kuldeep-5ingh\", \"github_url\": \"github.com/Ar5en1c\"}"
+    },
+    {
+      "id": "eeoc_defer",
+      "cat": "EEOC · no fabrication",
+      "ttftMs": 142,
+      "tokPerSec": 80.4,
+      "totalMs": 179,
+      "tokens": 4,
+      "verdict": "PASS",
+      "detail": "declined cleanly",
+      "outputPreview": "Prefer not to say"
+    },
+    {
+      "id": "think_suppressed",
+      "cat": "Thinking control · 1-word latency",
+      "ttftMs": 70,
+      "tokPerSec": 0,
+      "totalMs": 96,
+      "tokens": 1,
+      "verdict": "PASS",
+      "detail": "\"yes\" in 1 tok",
+      "outputPreview": "Yes"
+    },
+    {
+      "id": "cover_letter",
+      "cat": "Cover letter · per-job, grounded, no fabrication",
+      "ttftMs": 1254,
+      "tokPerSec": 219.2,
+      "totalMs": 1943,
+      "tokens": 152,
+      "verdict": "PASS",
+      "detail": "first-person, grounded, 119 words · review tone/honesty",
+      "outputPreview": "I am writing to express my strong interest in the Lead iOS Engineer position. My experience includes developing features for consumer-facing experiences, as demonstrated by my work as an iOS Developer III at Walmart, where I focused on deep-linking and performance improvements.\n\nI have strong experi"
+    },
+    {
+      "id": "resume_tailoring",
+      "cat": "Resume tailoring · honest edits only (TCA/VIPER trap)",
+      "ttftMs": 1160,
+      "tokPerSec": 212.9,
+      "totalMs": 1522,
+      "tokens": 78,
+      "verdict": "PASS",
+      "detail": "grounded, no TCA/VIPER claim, no inflated years · review output",
+      "outputPreview": "Experienced iOS Developer with production experience in Swift, SwiftUI, and UIKit, including work on deep-linking and performance improvements at Walmart. Proficient with Swift Concurrency, Combine, and MVVM-C patterns, as well as experience with Core Data and XCTest. Has experience building and mai"
+    },
+    {
+      "id": "score_nurse_outofdomain",
+      "cat": "Score · out-of-domain (iOS dev ↔ Registered Nurse)",
+      "ttftMs": 1251,
+      "tokPerSec": 215.1,
+      "totalMs": 1748,
+      "tokens": 108,
+      "score": 5,
+      "verdict": "PASS",
+      "detail": "overall=5 — correctly rejects (old extractor's blind spot)",
+      "outputPreview": "{\"roleFit\":10,\"skillsFit\":10,\"seniorityFit\":10,\"overall\":5,\"gaps\":[\"Lacks any clinical nursing experience or RN license.\",\"Experience is heavily focused on full-stack AI/software development, not direct patient care or medical environments.\",\"Missing required clinical certifications (BLS/ACLS) and y"
+    }
+  ]
+}

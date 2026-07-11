@@ -1,0 +1,35 @@
+{
+ "schema": "sgadd-divergent-store-repro/1",
+ "trials": 20,
+ "adapter": {
+  "vendor": "apple",
+  "architecture": "metal-3",
+  "subgroupMinSize": 32,
+  "subgroupMaxSize": 32
+ },
+ "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36",
+ "results": {
+  "generic_bare": {
+   "failedTrials": "0/20",
+   "maxRel": 7.5e-7
+  },
+  "generic_butterfly": {
+   "failedTrials": "0/20",
+   "maxRel": 7.5e-7
+  },
+  "engineShaped_bare": {
+   "failedTrials": "0/20",
+   "maxRel": 0.00000134
+  },
+  "engineShaped_butterfly": {
+   "failedTrials": "0/20",
+   "maxRel": 0.00000134
+  }
+ },
+ "verdict": {
+  "genericReproduces": false,
+  "engineShapedReproduces": false,
+  "butterflyClean": true
+ },
+ "done": true
+}
