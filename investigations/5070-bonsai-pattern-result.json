@@ -1,0 +1,37 @@
+{
+ "schema": "bonsai-lat-repro/1",
+ "trials": 20,
+ "adapter": {
+  "vendor": "nvidia",
+  "architecture": "blackwell",
+  "subgroupMinSize": 32,
+  "subgroupMaxSize": 128
+ },
+ "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36",
+ "results": {
+  "bonsaiPattern_bare": {
+   "failedTrials": "0/20",
+   "maxRel": 0.0000373
+  },
+  "bonsaiPattern_butterfly": {
+   "failedTrials": "0/20",
+   "maxRel": 0.0000671
+  },
+  "control_gemmaPattern_bare": {
+   "failedTrials": "20/20",
+   "maxRel": 0.0774,
+   "firstBad": {
+    "buf": "out",
+    "i": 1,
+    "got": -88.32196044921875,
+    "ref": -81.4832
+   }
+  }
+ },
+ "verdict": {
+  "bonsaiPatternReproduces": false,
+  "butterflyClean": true,
+  "controlStillFails": true
+ },
+ "done": true
+}
