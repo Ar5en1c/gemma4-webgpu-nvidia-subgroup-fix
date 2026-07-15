@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>WebGPU subgroupAdd-after-divergent-store miscompile (minimal repro)</title>
+<style>
+  body { font: 14px/1.6 ui-monospace, Menlo, Consolas, monospace; margin: 24px; max-width: 820px; }
+  #verdict { font-size: 20px; font-weight: 700; padding: 10px 0; }
+  .pass { color: #157f3b; } .fail { color: #c0281d; } .info { color: #666; }
+  pre { background: #f4f4f4; border: 1px solid #ddd; border-radius: 6px; padding: 10px; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<h2>WebGPU: subgroupAdd after a lane-divergent store, unrolled tail</h2>
+<p class="info">Dispatches one 32-invocation workgroup. Accumulates per-lane partial sums in a
+loop, then in an unrolled tail does reduce, lane-divergent <code>if (tid==0)</code> store,
+reduce again, with an earlier reduction result live across the store. Runs it with a bare
+<code>subgroupAdd</code> and with a <code>subgroupShuffleXor</code> butterfly, and compares
+both to a CPU reference. Expected: both PASS. Observed on NVIDIA/D3D12: the subgroupAdd
+variant FAILS, the butterfly PASSES. No model, no external resources, ~2 seconds.</p>
+<div id="verdict">running...</div>
+<pre id="out"></pre>
+
+<script type="module">
+const $ = id => document.getElementById(id);
+const log = m => { $('out').textContent += m + '\n'; };
+const setVerdict = (txt, cls) => { const v = $('verdict'); v.textContent = txt; v.className = cls; };
+
+const TRIALS = 20, K = 512, WG = 32, OUT_ROWS = 4;
+const mulberry32 = (s) => () => { s |= 0; s = (s + 0x6D2B79F5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+
+const REDUCE_BARE = `fn reduce(value: f32) -> f32 {
+  return subgroupAdd(value);
+}`;
+const REDUCE_BFLY = `fn reduce(value: f32) -> f32 {
+  var x = value;
+  x = x + subgroupShuffleXor(x, 1u);
+  x = x + subgroupShuffleXor(x, 2u);
+  x = x + subgroupShuffleXor(x, 4u);
+  x = x + subgroupShuffleXor(x, 8u);
+  x = x + subgroupShuffleXor(x, 16u);
+  return x;
+}`;
+
+const SHADER = (reduceFn) => `enable subgroups;
+@group(0) @binding(0) var<storage, read> xin: array<f32>;
+@group(0) @binding(1) var<storage, read> win: array<f32>;
+@group(0) @binding(2) var<storage, read_write> out: array<f32>;
+
+const K: u32 = ${K}u;
+const WG: u32 = ${WG}u;
+const OUT_ROWS: u32 = ${OUT_ROWS}u;
+
+${reduceFn}
+
+@compute @workgroup_size(32, 1, 1)
+fn main(@builtin(workgroup_id) wg: vec3<u32>,
+        @builtin(local_invocation_id) lid: vec3<u32>) {
+  let rowBase = wg.x * 2u;
+  if (rowBase >= OUT_ROWS) { return; }
+  let tid = lid.x;
+  var sumA_0: f32 = 0.0; var sumQ_0_0: f32 = 0.0; var sumQ_0_1: f32 = 0.0;
+  var sumA_1: f32 = 0.0; var sumQ_1_0: f32 = 0.0; var sumQ_1_1: f32 = 0.0;
+  var k: u32 = tid;
+  loop {
+    if (k >= K) { break; }
+    let w0 = win[(rowBase + 0u) * K + k];
+    let w1 = win[(rowBase + 1u) * K + k];
+    let a0 = xin[0u * K + k];
+    sumA_0 = sumA_0 + a0; sumQ_0_0 = sumQ_0_0 + w0 * a0; sumQ_0_1 = sumQ_0_1 + w1 * a0;
+    let a1 = xin[1u * K + k];
+    sumA_1 = sumA_1 + a1; sumQ_1_0 = sumQ_1_0 + w0 * a1; sumQ_1_1 = sumQ_1_1 + w1 * a1;
+    k = k + WG;
+  }
+  {
+    let rA0 = reduce(sumA_0);
+    { let r = reduce(sumQ_0_0); if (tid == 0u) { out[rowBase + 0u] = r - 8.0 * rA0; } }
+    { let r = reduce(sumQ_0_1); if (tid == 0u) { out[rowBase + 1u] = r - 8.0 * rA0; } }
+  }
+  {
+    let rA1 = reduce(sumA_1);
+    { let r = reduce(sumQ_1_0); if (tid == 0u) { out[OUT_ROWS + rowBase + 0u] = r - 8.0 * rA1; } }
+    { let r = reduce(sumQ_1_1); if (tid == 0u) { out[OUT_ROWS + rowBase + 1u] = r - 8.0 * rA1; } }
+  }
+}`;
+
+function reference(xF, wF) {
+  const ref = new Float64Array(2 * OUT_ROWS);
+  for (let m = 0; m < 2; m++) for (let o = 0; o < OUT_ROWS; o++) {
+    let q = 0, s = 0;
+    for (let k = 0; k < K; k++) { const a = xF[m * K + k]; q += wF[o * K + k] * a; s += a; }
+    ref[m * OUT_ROWS + o] = q - 8 * s;
+  }
+  return ref;
+}
+
+async function runVariant(dev, code, xF, wF, ref) {
+  const mod = dev.createShaderModule({ code });
+  const info = await mod.getCompilationInfo();
+  if (info.messages.some(m => m.type === 'error'))
+    return { err: info.messages.find(m => m.type === 'error').message };
+  const pipe = dev.createComputePipeline({ layout: 'auto', compute: { module: mod, entryPoint: 'main' } });
+  const mk = (arr, extra = 0) => { const b = dev.createBuffer({ size: Math.max(arr.byteLength + extra, 16),
+    usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
+    dev.queue.writeBuffer(b, 0, arr); return b; };
+  const xb = mk(xF), wb = mk(wF), ob = mk(new Float32Array(2 * OUT_ROWS));
+  const bg = dev.createBindGroup({ layout: pipe.getBindGroupLayout(0),
+    entries: [xb, wb, ob].map((b, i) => ({ binding: i, resource: { buffer: b } })) });
+  const enc = dev.createCommandEncoder(); const pass = enc.beginComputePass();
+  pass.setPipeline(pipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(2, 1, 1); pass.end();
+  const stg = dev.createBuffer({ size: 2 * OUT_ROWS * 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+  enc.copyBufferToBuffer(ob, 0, stg, 0, 2 * OUT_ROWS * 4);
+  dev.queue.submit([enc.finish()]);
+  await dev.queue.onSubmittedWorkDone();
+  await stg.mapAsync(GPUMapMode.READ);
+  const got = new Float32Array(stg.getMappedRange().slice(0)); stg.unmap();
+  [xb, wb, ob, stg].forEach(b => b.destroy());
+  let maxRel = 0, firstBad = null;
+  for (let i = 0; i < ref.length; i++) {
+    const denom = Math.max(Math.abs(ref[i]), Math.abs(got[i]), 1e-3);
+    const rel = Math.abs(got[i] - ref[i]) / denom;
+    if (rel > maxRel) { maxRel = rel; if (rel > 1e-3 && !firstBad) firstBad = { i, got: got[i], ref: +ref[i].toFixed(3) }; }
+  }
+  return { pass: maxRel < 1e-3, maxRel, firstBad };
+}
+
+(async () => {
+  try {
+    if (!navigator.gpu) { setVerdict('No WebGPU in this browser', 'fail'); return; }
+    const ad = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+    if (!ad.features.has('subgroups')) { setVerdict('Adapter lacks the subgroups feature', 'info'); return; }
+    log(`adapter: ${ad.info?.vendor} ${ad.info?.architecture}, subgroupMinSize ${ad.info?.subgroupMinSize}, subgroupMaxSize ${ad.info?.subgroupMaxSize}`);
+    log(navigator.userAgent + '\n');
+    const dev = await ad.requestDevice({ requiredFeatures: ['subgroups'] });
+    const rnd = mulberry32(0xC0FFEE);
+    const xF = new Float32Array(2 * K); for (let i = 0; i < xF.length; i++) xF[i] = rnd() * 2 - 1;
+    const wF = new Float32Array(OUT_ROWS * K); for (let i = 0; i < wF.length; i++) wF[i] = rnd() * 2 - 1;
+    const ref = reference(xF, wF);
+    let bareFail = 0, bflyFail = 0, bareRel = 0, bflyRel = 0, sampleBad = null;
+    for (let t = 0; t < TRIALS; t++) {
+      const rb = await runVariant(dev, SHADER(REDUCE_BARE), xF, wF, ref);
+      const rf = await runVariant(dev, SHADER(REDUCE_BFLY), xF, wF, ref);
+      if (rb.err) { setVerdict('compile error: ' + rb.err, 'fail'); return; }
+      if (!rb.pass) { bareFail++; if (!sampleBad) sampleBad = rb.firstBad; }
+      if (!rf.pass) bflyFail++;
+      bareRel = Math.max(bareRel, rb.maxRel); bflyRel = Math.max(bflyRel, rf.maxRel);
+    }
+    log(`subgroupAdd variant:      ${bareFail}/${TRIALS} trials FAILED, max relative error ${bareRel.toExponential(2)}`);
+    log(`subgroupShuffleXor variant: ${bflyFail}/${TRIALS} trials FAILED, max relative error ${bflyRel.toExponential(2)}`);
+    if (sampleBad) log(`example wrong output: got ${sampleBad.got}, reference ${sampleBad.ref}`);
+    log('');
+    if (bareFail > 0 && bflyFail === 0) {
+      setVerdict('REPRODUCED: subgroupAdd returns wrong sums here; the butterfly is correct.', 'fail');
+    } else if (bareFail === 0 && bflyFail === 0) {
+      setVerdict('Not reproduced on this machine: both variants correct.', 'pass');
+    } else {
+      setVerdict('Unexpected: the butterfly variant also failed. Please attach this output.', 'fail');
+    }
+  } catch (e) { setVerdict('error: ' + (e && e.message || e), 'fail'); log(String(e && e.stack || e)); }
+})();
+</script>
+</body>
+</html>
