@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Bonsai linear-attention subgroup reproducer</title>
+<style>
+  body { background:#0e1116; color:#cdd5df; font:13px/1.6 ui-monospace,Menlo,monospace; margin:24px; max-width:940px; }
+  h1 { font-size:15px; } .k { color:#8b96a5; }
+  button { background:#7a5fb8; color:#fff; border:0; border-radius:8px; padding:10px 18px; font-weight:600; cursor:pointer; font-size:14px; }
+  pre { white-space:pre-wrap; word-break:break-word; background:#151a21; border:1px solid #232a33; border-radius:8px; padding:12px; margin-top:12px; }
+  #status { color:#f0c674; margin-left:12px; }
+</style>
+</head>
+<body>
+<h1>Bonsai linear-attention subgroup reproducer <span class="k">standalone, no model</span></h1>
+<p class="k">Faithful miniature of the Bonsai 27B WebGPU engine's gated delta-rule linear-attention
+kernel: a 32-invocation workgroup inside one subgroup, running a 16-step recurrence where every
+timestep does a scalar <b>subgroupAdd</b>, then per value-dim a vec2 <b>subgroupAdd</b> followed by a
+lane-divergent <b>if (tid == 0u)</b> store, with the reduction results feeding the recurrent state.
+Runs the pattern bare and with a shuffleXor butterfly, plus the known-failing generic pattern from
+the Gemma investigation as a positive control. ~3 seconds. Copy the JSON when done.</p>
+<button id="go">Run reproducer</button><span id="status">idle</span>
+<pre id="out">results will appear here</pre>
+
+<script type="module">
+const $ = id => document.getElementById(id);
+const qp = new URLSearchParams(location.search);
+const TRIALS = Math.max(1, Math.min(200, +(qp.get('trials') ?? 20)));
+const out = { schema:'bonsai-lat-repro/1', trials: TRIALS };
+const render = () => $('out').textContent = JSON.stringify(out, null, 1);
+const st = m => $('status').textContent = m;
+
+const mulberry32 = (s) => () => { s |= 0; s = (s + 0x6D2B79F5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+
+// dims: 1 head, HEAD_DIM_K=128 (32 lanes x vec4), HEAD_DIM_V=8, TILE_V=4 -> 2 workgroups, T=16 steps
+const T = 16, DK = 128, DV = 8, TILE_V = 4, WG = 32;
+
+const SG_REDUCE_BARE = `
+fn sg_sum1(v: f32) -> f32 { return subgroupAdd(v); }
+fn sg_sum2(v: vec2<f32>) -> vec2<f32> { return subgroupAdd(v); }`;
+const SG_REDUCE_BFLY = `
+fn sg_sum1(v: f32) -> f32 {
+  var x = v;
+  x = x + subgroupShuffleXor(x, 1u);
+  x = x + subgroupShuffleXor(x, 2u);
+  x = x + subgroupShuffleXor(x, 4u);
+  x = x + subgroupShuffleXor(x, 8u);
+  x = x + subgroupShuffleXor(x, 16u);
+  return x;
+}
+fn sg_sum2(v: vec2<f32>) -> vec2<f32> {
+  var x = v;
+  x = x + subgroupShuffleXor(x, 1u);
+  x = x + subgroupShuffleXor(x, 2u);
+  x = x + subgroupShuffleXor(x, 4u);
+  x = x + subgroupShuffleXor(x, 8u);
+  x = x + subgroupShuffleXor(x, 16u);
+  return x;
+}`;
+
+// Faithful mini of the Bonsai kernel's subgroup path: recurrent t-loop, sg reduction,
+// per-tile vec2 sg reduction + lane-divergent tid==0 store, state update from the
+// reduced values, state writeback at the end.
+const LAT = (reduceFns) => `enable subgroups;
+@group(0) @binding(0) var<storage, read> k: array<f32>;
+@group(0) @binding(1) var<storage, read> q: array<f32>;
+@group(0) @binding(2) var<storage, read> v: array<f32>;
+@group(0) @binding(3) var<storage, read> gate: array<f32>;
+@group(0) @binding(4) var<storage, read_write> state_buf: array<f32>;
+@group(0) @binding(5) var<storage, read_write> out: array<f32>;
+
+const T: u32 = ${T}u;
+const HEAD_DIM_K: u32 = ${DK}u;
+const HEAD_DIM_V: u32 = ${DV}u;
+const TILE_V: u32 = ${TILE_V}u;
+const WG: u32 = ${WG}u;
+const SCALE: f32 = 1.0;
+${reduceFns}
+
+@compute @workgroup_size(${WG})
+fn main(
+  @builtin(workgroup_id) wid: vec3<u32>,
+  @builtin(local_invocation_id) lid3: vec3<u32>,
+  @builtin(subgroup_size) sg_size: u32
+) {
+  let tid = lid3.x;
+  let dk_base = tid * 4u;
+  let tile = wid.x;
+  let dv_start = tile * TILE_V;
+  if (sg_size < WG) { return; }
+
+  var state: array<vec4<f32>, TILE_V>;
+  for (var j = 0u; j < TILE_V; j = j + 1u) {
+    let dv = dv_start + j;
+    if (dv < HEAD_DIM_V) {
+      let base = dv * HEAD_DIM_K + dk_base;
+      state[j] = vec4<f32>(state_buf[base + 0u], state_buf[base + 1u], state_buf[base + 2u], state_buf[base + 3u]);
+    } else {
+      state[j] = vec4<f32>(0.0);
+    }
+  }
+
+  for (var t = 0u; t < T; t = t + 1u) {
+    let exp_g = gate[t * 2u];
+    let beta_val = gate[t * 2u + 1u];
+    let kq_base = t * HEAD_DIM_K + dk_base;
+    let k_vec = vec4<f32>(k[kq_base + 0u], k[kq_base + 1u], k[kq_base + 2u], k[kq_base + 3u]);
+    let q_vec = vec4<f32>(q[kq_base + 0u], q[kq_base + 1u], q[kq_base + 2u], q[kq_base + 3u]);
+
+    for (var j = 0u; j < TILE_V; j = j + 1u) {
+      state[j] = state[j] * exp_g;
+    }
+    var deltas: array<f32, TILE_V>;
+    let kq_dot = sg_sum1(dot(k_vec, q_vec));
+    for (var j = 0u; j < TILE_V; j = j + 1u) {
+      let dv = dv_start + j;
+      let rp = sg_sum2(vec2<f32>(dot(state[j], k_vec), dot(state[j], q_vec)));
+      if (dv < HEAD_DIM_V) {
+        let v_val = v[t * HEAD_DIM_V + dv];
+        let delta = beta_val * (v_val - rp.x);
+        deltas[j] = delta;
+        if (tid == 0u) {
+          out[t * HEAD_DIM_V + dv] = (rp.y + delta * kq_dot) * SCALE;
+        }
+      } else {
+        deltas[j] = 0.0;
+      }
+    }
+    for (var j = 0u; j < TILE_V; j = j + 1u) {
+      let dv = dv_start + j;
+      if (dv < HEAD_DIM_V) {
+        state[j] = state[j] + k_vec * deltas[j];
+        if (t + 1u == T) {
+          let base = dv * HEAD_DIM_K + dk_base;
+          state_buf[base + 0u] = state[j].x;
+          state_buf[base + 1u] = state[j].y;
+          state_buf[base + 2u] = state[j].z;
+          state_buf[base + 3u] = state[j].w;
+        }
+      }
+    }
+  }
+}
+`;
+
+// Positive control: the generic reduce-after-divergent-store pattern proven to fail
+// 20/20 on the RTX 5070 in the Gemma investigation (bare subgroupAdd form).
+const CONTROL = `enable subgroups;
+@group(0) @binding(0) var<storage, read> xin: array<f32>;
+@group(0) @binding(1) var<storage, read> win: array<f32>;
+@group(0) @binding(2) var<storage, read_write> out: array<f32>;
+
+const K: u32 = 512u;
+const WG: u32 = 32u;
+const OUT_ROWS: u32 = 4u;
+
+fn reduce(value: f32, tid: u32) -> f32 {
+  return subgroupAdd(value);
+}
+
+@compute @workgroup_size(32, 1, 1)
+fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>) {
+  let wgId = wg.x;
+  let rowBase = wgId * 2u;
+  if (rowBase >= OUT_ROWS) { return; }
+  let tid = lid.x;
+  var sumA_0: f32 = 0.0;
+  var sumQ_0_0: f32 = 0.0;
+  var sumQ_0_1: f32 = 0.0;
+  var sumA_1: f32 = 0.0;
+  var sumQ_1_0: f32 = 0.0;
+  var sumQ_1_1: f32 = 0.0;
+  var kk: u32 = tid;
+  loop {
+    if (kk >= K) { break; }
+    let w0 = win[(rowBase + 0u) * K + kk];
+    let w1 = win[(rowBase + 1u) * K + kk];
+    let a0 = xin[0u * K + kk];
+    sumA_0 = sumA_0 + a0;
+    sumQ_0_0 = sumQ_0_0 + w0 * a0;
+    sumQ_0_1 = sumQ_0_1 + w1 * a0;
+    let a1 = xin[1u * K + kk];
+    sumA_1 = sumA_1 + a1;
+    sumQ_1_0 = sumQ_1_0 + w0 * a1;
+    sumQ_1_1 = sumQ_1_1 + w1 * a1;
+    kk = kk + WG;
+  }
+  {
+    let rA0 = reduce(sumA_0, tid);
+    {
+      let r = reduce(sumQ_0_0, tid);
+      if (tid == 0u) { out[0u * OUT_ROWS + rowBase + 0u] = r - 8.0 * rA0; }
+    }
+    {
+      let r = reduce(sumQ_0_1, tid);
+      if (tid == 0u) { out[0u * OUT_ROWS + rowBase + 1u] = r - 8.0 * rA0; }
+    }
+  }
+  {
+    let rA1 = reduce(sumA_1, tid);
+    {
+      let r = reduce(sumQ_1_0, tid);
+      if (tid == 0u) { out[1u * OUT_ROWS + rowBase + 0u] = r - 8.0 * rA1; }
+    }
+    {
+      let r = reduce(sumQ_1_1, tid);
+      if (tid == 0u) { out[1u * OUT_ROWS + rowBase + 1u] = r - 8.0 * rA1; }
+    }
+  }
+}
+`;
+
+// CPU references (f64)
+function refLat(kF, qF, vF, gF, s0F) {
+  const state = new Float64Array(DV * DK);
+  for (let i = 0; i < state.length; i++) state[i] = s0F[i];
+  const o = new Float64Array(T * DV);
+  for (let t = 0; t < T; t++) {
+    const eg = gF[t * 2], beta = gF[t * 2 + 1];
+    let kq = 0;
+    for (let d = 0; d < DK; d++) kq += kF[t * DK + d] * qF[t * DK + d];
+    for (let dv = 0; dv < DV; dv++) {
+      let sk = 0, sq = 0;
+      for (let d = 0; d < DK; d++) {
+        const s = state[dv * DK + d] * eg;
+        sk += s * kF[t * DK + d];
+        sq += s * qF[t * DK + d];
+      }
+      const delta = beta * (vF[t * DV + dv] - sk);
+      o[t * DV + dv] = sq + delta * kq;
+      for (let d = 0; d < DK; d++)
+        state[dv * DK + d] = state[dv * DK + d] * eg + kF[t * DK + d] * delta;
+    }
+  }
+  return { out: o, state };
+}
+function refControl(xF, wF) {
+  const K = 512, R = 4, ref = new Float64Array(2 * R);
+  for (let m = 0; m < 2; m++) for (let o = 0; o < R; o++) {
+    let qv = 0, s = 0;
+    for (let kk = 0; kk < K; kk++) { const a = xF[m * K + kk]; qv += wF[o * K + kk] * a; s += a; }
+    ref[m * R + o] = qv - 8 * s;
+  }
+  return ref;
+}
+
+async function runKernel(dev, code, buffers, rwIdx, dispatch) {
+  const mod = dev.createShaderModule({ code });
+  const info = await mod.getCompilationInfo();
+  const errs = info.messages.filter(m => m.type === 'error');
+  if (errs.length) return { err: 'compile: ' + errs[0].message.slice(0, 120) };
+  const pipe = dev.createComputePipeline({ layout: 'auto', compute: { module: mod, entryPoint: 'main' } });
+  const gpuBufs = buffers.map(arr => { const b = dev.createBuffer({ size: Math.max(arr.byteLength, 16),
+    usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
+    dev.queue.writeBuffer(b, 0, arr); return b; });
+  const bg = dev.createBindGroup({ layout: pipe.getBindGroupLayout(0),
+    entries: gpuBufs.map((b, i) => ({ binding: i, resource: { buffer: b } })) });
+  dev.pushErrorScope('validation'); dev.pushErrorScope('internal');
+  const enc = dev.createCommandEncoder(); const pass = enc.beginComputePass();
+  pass.setPipeline(pipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(dispatch, 1, 1); pass.end();
+  const stagings = rwIdx.map(i => { const s = dev.createBuffer({ size: buffers[i].byteLength,
+    usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    enc.copyBufferToBuffer(gpuBufs[i], 0, s, 0, buffers[i].byteLength); return s; });
+  dev.queue.submit([enc.finish()]);
+  await dev.queue.onSubmittedWorkDone();
+  const eInt = await dev.popErrorScope(), eVal = await dev.popErrorScope();
+  if (eVal || eInt) { gpuBufs.forEach(b => b.destroy()); stagings.forEach(s => s.destroy());
+    return { err: 'gpu: ' + (eVal || eInt).message.slice(0, 120) }; }
+  const got = [];
+  for (const s of stagings) { await s.mapAsync(GPUMapMode.READ); got.push(new Float32Array(s.getMappedRange().slice(0))); s.unmap(); s.destroy(); }
+  gpuBufs.forEach(b => b.destroy());
+  return { got };
+}
+
+function compare(got, ref, tol) {
+  let maxRel = 0, firstBad = null;
+  for (let i = 0; i < ref.length; i++) {
+    const denom = Math.max(Math.abs(ref[i]), Math.abs(got[i]), 1e-3);
+    const rel = Math.abs(got[i] - ref[i]) / denom;
+    if (rel > maxRel) { maxRel = rel; if (rel > tol && !firstBad) firstBad = { i, got: got[i], ref: +ref[i].toFixed(4) }; }
+  }
+  return { pass: maxRel < tol, maxRel, firstBad };
+}
+
+async function run() {
+  $('go').disabled = true;
+  try {
+    if (!navigator.gpu) { out.error = 'no WebGPU'; render(); return; }
+    const ad = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+    out.adapter = { vendor: ad.info?.vendor, architecture: ad.info?.architecture,
+      subgroupMinSize: ad.info?.subgroupMinSize, subgroupMaxSize: ad.info?.subgroupMaxSize };
+    out.userAgent = navigator.userAgent;
+    if (!ad.features.has('subgroups')) { out.error = 'adapter lacks subgroups feature'; render(); return; }
+    const dev = await ad.requestDevice({ requiredFeatures: ['subgroups'] });
+
+    const rnd = mulberry32(0xB0BA);
+    // gates in (0,1): decay ~0.85-0.99, beta ~0.1-0.9 for a stable recurrence
+    const kF = new Float32Array(T * DK); for (let i = 0; i < kF.length; i++) kF[i] = (rnd() * 2 - 1) * 0.3;
+    const qF = new Float32Array(T * DK); for (let i = 0; i < qF.length; i++) qF[i] = (rnd() * 2 - 1) * 0.3;
+    const vF = new Float32Array(T * DV); for (let i = 0; i < vF.length; i++) vF[i] = rnd() * 2 - 1;
+    const gF = new Float32Array(T * 2);  for (let t = 0; t < T; t++) { gF[t*2] = 0.85 + rnd() * 0.14; gF[t*2+1] = 0.1 + rnd() * 0.8; }
+    const s0F = new Float32Array(DV * DK); for (let i = 0; i < s0F.length; i++) s0F[i] = (rnd() * 2 - 1) * 0.2;
+    const latRef = refLat(kF, qF, vF, gF, s0F);
+
+    const xF = new Float32Array(2 * 512); for (let i = 0; i < xF.length; i++) xF[i] = rnd() * 2 - 1;
+    const wF = new Float32Array(4 * 512); for (let i = 0; i < wF.length; i++) wF[i] = rnd() * 2 - 1;
+    const ctrlRef = refControl(xF, wF);
+
+    const CASES = [
+      ['bonsaiPattern_bare',      LAT(SG_REDUCE_BARE), () => [kF.slice(), qF.slice(), vF.slice(), gF.slice(), s0F.slice(), new Float32Array(T * DV)], [4, 5], 2, [latRef.state, latRef.out], 3e-3],
+      ['bonsaiPattern_butterfly', LAT(SG_REDUCE_BFLY), () => [kF.slice(), qF.slice(), vF.slice(), gF.slice(), s0F.slice(), new Float32Array(T * DV)], [4, 5], 2, [latRef.state, latRef.out], 3e-3],
+      ['control_gemmaPattern_bare', CONTROL, () => [xF.slice(), wF.slice(), new Float32Array(8)], [2], 2, [ctrlRef], 1e-3],
+    ];
+    out.results = {};
+    for (const [name, code, mkBufs, rwIdx, dispatch, refs, tol] of CASES) {
+      st(name + '…');
+      let fails = 0, maxRel = 0, firstBad = null, err = null;
+      for (let t = 0; t < TRIALS; t++) {
+        const r = await runKernel(dev, code, mkBufs(), rwIdx, dispatch);
+        if (r.err) { err = r.err; fails++; continue; }
+        let bad = false;
+        for (let bi = 0; bi < refs.length; bi++) {
+          const c = compare(r.got[bi], refs[bi], tol);
+          maxRel = Math.max(maxRel, c.maxRel);
+          if (!c.pass) { bad = true; if (!firstBad) firstBad = { buf: bi === 0 ? (rwIdx.length > 1 ? 'state' : 'out') : 'out', ...c.firstBad }; }
+        }
+        if (bad) fails++;
+      }
+      out.results[name] = { failedTrials: `${fails}/${TRIALS}`, maxRel: +maxRel.toExponential(2),
+        ...(firstBad ? { firstBad } : {}), ...(err ? { err } : {}) };
+      render();
+    }
+    out.verdict = {
+      bonsaiPatternReproduces: out.results.bonsaiPattern_bare.failedTrials !== `0/${TRIALS}`,
+      butterflyClean: out.results.bonsaiPattern_butterfly.failedTrials === `0/${TRIALS}`,
+      controlStillFails: out.results.control_gemmaPattern_bare.failedTrials !== `0/${TRIALS}`,
+    };
+    out.done = true;
+    render(); st('done, copy the JSON');
+    const host = qp.get('report');
+    if (host) fetch(`http://${host}:8472/save`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: `bonsai-repro-${out.adapter?.vendor || 'gpu'}.json`, body: JSON.stringify(out, null, 1) }) }).catch(() => {});
+  } catch (e) { out.error = String(e?.message || e); out.stack = String(e?.stack || '').slice(0, 300); st('error'); render(); }
+}
+$('go').onclick = run;
+if (qp.get('auto') === '1') run();
+render();
+</script>
+</body>
+</html>
