@@ -138,6 +138,7 @@ async function runVariant(dev, code, xF, wF, ref) {
       log('To reproduce issue 535116173 you need an NVIDIA GPU on the Dawn D3D12 backend (subgroupMinSize 32).');
       return;
     }
+    const dev = await ad.requestDevice({ requiredFeatures: ['subgroups'] });
     const rnd = mulberry32(0xC0FFEE);
     const xF = new Float32Array(2 * K); for (let i = 0; i < xF.length; i++) xF[i] = rnd() * 2 - 1;
     const wF = new Float32Array(OUT_ROWS * K); for (let i = 0; i < wF.length; i++) wF[i] = rnd() * 2 - 1;
