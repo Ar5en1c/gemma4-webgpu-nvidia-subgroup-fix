@@ -1,0 +1,315 @@
+% Paper 5: Gemma 4 WebGPU subgroup bug. Technical report draft for arXiv.
+%
+% Source of every number: ../README.md, ../evidence/, ../investigations/, ../upstream/,
+% and Ar5en1c/headroom evidence/ (commit d06d962). Public status checked 2026-11-01.
+% Numbers marked \sessionnote come from the July 11 session notes and have no raw JSON
+% receipt in this repo yet (see the Limitations section).
+%
+% Build: pdflatex main && pdflatex main (no bibtex needed; references are inline).
+
+\documentclass[11pt]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[margin=1in]{geometry}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+
+\lstset{
+  basicstyle=\ttfamily\footnotesize,
+  columns=fullflexible,
+  keepspaces=true,
+  frame=single,
+  rulecolor=\color{black!30},
+  xleftmargin=1em,
+  xrightmargin=1em,
+  aboveskip=0.8em,
+  belowskip=0.8em
+}
+
+\newcommand{\sessionnote}{$^{\dagger}$}
+
+\title{Fast and Wrong: A Subgroup Reduction Miscompile That Silently Corrupted an In-Browser LLM on NVIDIA GPUs}
+\author{Kuldeep Singh\\
+  \small Affiliation: TODO\\
+  \small Email: TODO}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+An in-browser WebGPU engine for Gemma~4 E2B ran at full speed on NVIDIA GPUs under Windows and produced fluent garbage on every prompt. It raised no error and printed no warning. We trace the failure to one kernel family, a quantized matrix multiply whose reduction calls a bare \texttt{subgroupAdd} right after a lane-divergent store. The WGSL is valid and passes Chrome's static uniformity analysis. On an RTX~5070 with Chrome~150, compiled through Tint, HLSL, DXC and the NVIDIA D3D12 driver, that reduction returns wrong sums, the same wrong sums on every run, even though the shader measures its own subgroup size as 32. A per-kernel A/B harness over the engine's compiled kernels finds 6 divergent pairs out of 59, all in this family, and two independent rewrites remove all six. We describe a fix that keeps subgroups enabled: a reduction rewritten as a \texttt{subgroupShuffleXor} butterfly, installed only after a known-answer test passes on the user's own device. On the RTX~5070 the fixed engine decodes at 213--223 tokens/s with correct output, against 193 tokens/s for the community workaround that turns subgroups off. We also release a 2-second standalone reproducer and a cross-device canary. The canary reproduced the miscompile again on stable Chrome on July~19, 2026, and the Chromium issue was still open on November~1, 2026. We close with lessons for authors of browser inference engines.
+\end{abstract}
+
+\section{Introduction}
+
+Browser inference engines now run useful language models on consumer GPUs through WebGPU. The same WGSL shader reaches Apple GPUs through Metal, Windows GPUs through Direct3D~12, and Linux and Android GPUs through Vulkan. Each path has its own compiler stack. When one of those stacks miscompiles a shader, the engine keeps running. A language model is a worst case for this kind of fault, because a wrong matrix product still yields a valid probability distribution and the sampler still emits tokens. The user sees text that looks like language and is wrong.
+
+This report documents one such failure. Xenova's Gemma~4 E2B QAT engine, published as the Hugging Face Space \texttt{webml-community/gemma-4-webgpu-kernels}, produced repetitive gibberish on NVIDIA GPUs under Windows, for example \emph{``Aula: Itch, the systems, the systems, the systems\ldots''}. Apple Silicon was unaffected. Community members reported the problem on three NVIDIA cards (Section~\ref{sec:symptom}), and the only workaround on offer disabled subgroup operations, costing about 12\% of decode speed on the machine we measured.
+
+Our contributions are:
+\begin{itemize}
+  \item A root cause at the kernel level, found with a harness that diffs every compiled kernel of the engine with and without subgroups on the same device (Section~\ref{sec:rootcause}).
+  \item A minimal reproducer with no model and no engine code, and a narrowed trigger: a straight-line reduction tail where the next \texttt{subgroupAdd} follows a lane-divergent store and an earlier reduction result stays live across it.
+  \item A fix that keeps subgroups on, shipped two ways: an upstream patch to the engine's kernel templates, and a drop-in runtime guard that tests the device before it changes anything (Section~\ref{sec:fix}).
+  \item A canary that runs the shipped shape on any device with subgroups and reports pass, fail, skip or compiler rejection (Section~\ref{sec:canary}).
+\end{itemize}
+
+We have not established which layer miscompiles. The shader passes through Tint's HLSL emission, the DXC compiler and the NVIDIA driver, and our experiments do not separate them. The reproducers are built so that the Dawn, DXC and driver teams can do that bisection.
+
+\section{Background}
+\label{sec:background}
+
+\paragraph{Subgroups in WebGPU.} WebGPU exposes SIMD-level operations through the optional \texttt{subgroups} feature, which Chrome made generally available in version~134~\cite{chrome134}. Reductions such as \texttt{subgroupAdd} sum a value across the invocations of a subgroup. WGSL requires these calls to sit in uniform control flow, and the compiler checks this statically with its uniformity analysis~\cite{wgsl}. Chrome~145 added the \texttt{subgroup\_uniformity} language extension, which runs that analysis at subgroup scope instead of workgroup scope~\cite{chrome145}. Adapters report \texttt{subgroupMinSize} and \texttt{subgroupMaxSize}. Apple GPUs under Metal report exactly 32. NVIDIA under D3D12 reports a range of 32 to 128 on the machines in this report.
+
+\paragraph{Divergence and reconvergence.} After a branch that only some lanes take, the lanes must reconverge before a later subgroup operation can see all of them. Which lanes are active at a given wave operation depends on where the compiler places reconvergence, and on NVIDIA GPUs since Volta that placement is the compiler's job, built from explicit barrier instructions~\cite{collabora}. Vulkan's core specification guarantees little here, which is why Khronos added the subgroup uniform control flow and maximal reconvergence extensions~\cite{vkmaxreconv,khronosblog}. HLSL has no equivalent guarantee. DXC is based on an older LLVM without the convergence-control model that newer LLVM uses for this purpose~\cite{llvmconvergent}, and a 2025 DXC issue reports wrong results from branching around a wave intrinsic~\cite{dxc7726}.
+
+\paragraph{The engine.} The Gemma~4 E2B engine renders its WGSL from templates. Twelve reduction helpers in the bundle choose between a hardware \texttt{subgroupAdd} on adapters with an exact 32-wide subgroup (the template flag \texttt{sgExact32}) and a five-step \texttt{subgroupShuffleXor} butterfly on adapters that report a range. The engine compiles 111 WGSL kernel instantiations for the model.
+
+\section{Symptom}
+\label{sec:symptom}
+
+The engine loads, reaches its normal speed, and corrupts output from the first token on affected machines. Table~\ref{tab:reports} lists the public reports. All of them describe repetitive or nonsensical text with no error. Three are on NVIDIA hardware with details given: an RTX~2050 (Ampere) under Windows in Space discussion~\#1, an RTX~PRO~6000 Blackwell under Windows Chrome in pull request~\#8, and our RTX~5070 (Blackwell). That is three cards across two architecture generations. Discussions \#10 and \#11 report the same kind of output without hardware details, and \#10 contains the same ``Aula'' opening seen on the RTX~5070 and in \#8. A report on an RTX~3090 under Ubuntu (\#6) described odd output and later said it worked, so we do not count it.
+
+\begin{table}[t]
+\centering
+\footnotesize
+\begin{tabular}{@{}llll@{}}
+\toprule
+Source & Reporter & Hardware, platform & Report \\
+\midrule
+Discussion \#1 (Jun 17) & POND-foundation & RTX 2050 (Ampere), Windows & repeating gibberish \\
+PR \#8 (Jun 26) & igorls & RTX PRO 6000 Blackwell, Windows & ``Aula\ldots'' loop \\
+Discussion \#10 (Jun 30) & qsardor & not given & ``Aula'', then repetition \\
+Discussion \#11 (Jul 2) & DeathDaDev & not given & gibberish on any message \\
+This work (Jul 11) & Ar5en1c & RTX 5070 (Blackwell), Windows 11 & ``Aula: Itch\ldots'' loop \\
+\bottomrule
+\end{tabular}
+\caption{Public reports of the symptom on the Space's discussion board, all in 2026.}
+\label{tab:reports}
+\end{table}
+
+The affected machine for every measurement below is an NVIDIA GeForce RTX~5070 (Blackwell, 12~GB) with driver 610.62 (D3D12 driver 32.0.16.1062), Windows~11 build 10.0.26200, and Chrome 150.0.7871.101 stable with no flags. WebGPU runs on Dawn's D3D12 backend with the \texttt{use\_dxc} and \texttt{d3d12\_use\_hlsl\_2021} toggles on, so the shader path is WGSL to Tint to HLSL~2021 to DXC to DXIL to the driver. The adapter reports \texttt{subgroupMinSize} 32 and \texttt{subgroupMaxSize} 128. The control machine is an Apple M1 (16~GB) on the Metal backend, which reports an exact 32-wide subgroup.
+
+In discussion~\#1 the engine's author shared a generic subgroup diagnostic, and it passed on the affected Ampere machine. The engine still produced gibberish there. A subgroup test that does not reproduce the failing shape can pass on a machine that corrupts.
+
+\section{Root Cause}
+\label{sec:rootcause}
+
+\paragraph{Per-kernel A/B harness.} We loaded the model twice on the RTX~5070, once with subgroups enabled and once with them disabled, and captured both sets of 111 compiled kernels. The harness matched kernels by name and shape, which gave 59 testable pairs (three RMSNorm modules had no partner). It ran each pair on identical synthetic inputs on the same device and compared outputs. Fifty-three pairs matched exactly. Six diverged, with maximum relative errors from 1.48 to 1.95, which is total corruption. All six were instantiations of \texttt{QatMatMul}, the quantized matrix multiply that does most of the prefill work, with \texttt{N\_ROWS}~=~2. The two \texttt{QatMatMul} pairs with \texttt{N\_ROWS}~=~1 matched. The first wrong element was always the second row of a pair.
+
+\paragraph{The unguarded site.} \texttt{QatMatMul}'s \texttt{reduce} helper is the one family in the bundle that emits a bare \texttt{subgroupAdd} whenever subgroups are on, with no \texttt{sgExact32} branch. The upstream patch finds eight such sites in the templates. With \texttt{N\_ROWS}~=~2, one 32-thread workgroup computes two output rows, and the reduction tail interleaves subgroup reductions with stores guarded by \texttt{if (tid == 0u)}. Listing~\ref{lst:tail} shows the shape, taken from the minimal reproducer.
+
+\begin{lstlisting}[caption={Failing tail (from \texttt{crbug-minimal-repro.html}). Every \texttt{reduce} call is in uniform control flow; only the stores are lane-guarded.},label={lst:tail}]
+fn reduce(value: f32) -> f32 { return subgroupAdd(value); }
+...
+{
+  let rA0 = reduce(sumA_0);
+  { let r = reduce(sumQ_0_0); if (tid == 0u) { out[rowBase + 0u] = r - 8.0 * rA0; } }
+  { let r = reduce(sumQ_0_1); if (tid == 0u) { out[rowBase + 1u] = r - 8.0 * rA0; } }
+}
+\end{lstlisting}
+
+\paragraph{Wave width is ruled out.} The adapter advertises subgroups up to 128 wide, which was the first suspect in discussion~\#1. We compiled a variant of the real kernel that writes \texttt{@builtin(subgroup\_size)} to a buffer. It reported 32 while the kernel still produced the wrong sums. The workgroup has 32 invocations and the subgroup is 32 wide, so a \texttt{subgroupAdd} in uniform control flow should sum all 32 lanes.
+
+\paragraph{Two independent fixes.} For each of the eight \texttt{QatMatMul} pairs we tested two mutations. Replacing the bare \texttt{subgroupAdd} with the engine's own butterfly made all eight match. Hoisting every reduction above the divergent stores, while keeping \texttt{subgroupAdd}, also made all eight match. What the two changes share is that no wave reduction runs immediately after lane-divergent control flow.
+
+\paragraph{Minimal reproducer.} \texttt{repro.html} contains two kernels of about 60 lines. One is a generic float kernel with no quantization and no engine code. The other has the shape of the production kernel. Each runs 20 trials with the bare reduction and with the butterfly, against a CPU reference. On the RTX~5070 both bare variants failed 20 of 20 trials (maximum relative error 0.207 for the generic kernel and 1.68 for the engine-shaped one) and both butterfly variants passed 20 of 20. On the M1 with Chrome~149 all four variants passed 20 of 20. \texttt{crbug-minimal-repro.html} is a single-file version of the generic case written for the Chromium report. It skips adapters whose minimum subgroup size is not 32, where a 32-lane reference would mismatch for legitimate reasons.
+
+\paragraph{Narrowing the trigger.} A second WebGPU engine from the same Hugging Face organization, for Bonsai~27B, also interleaves \texttt{subgroupAdd} with \texttt{if (tid == 0u)} stores, inside the recurrent timestep loop of its linear-attention kernel. We built a standalone miniature of that pattern. On the RTX~5070 it passed 20 of 20 trials in both bare and butterfly forms, while the Gemma-shaped control in the same page failed 20 of 20. The Bonsai Space also produced coherent output end to end on that machine. So the trigger is narrower than ``any reduction after a divergent store''. It needs a straight-line, unrolled tail in which the next reduction directly follows the divergent store and an earlier reduction result is live across it. Wrapping the same ingredients in a loop, with uniform work between the store and the next reduction, did not trigger it.
+
+\paragraph{Where the fault sits.} The WGSL is valid, and Chrome's uniformity analysis accepts it (Section~\ref{sec:canary} shows the same compiler rejecting a truly non-uniform call). Metal runs it correctly. The likeliest explanation is that somewhere between Tint's HLSL output and the hardware, the reduction after the store executes with fewer than 32 active lanes, or reads a stale value, because reconvergence after the \texttt{if} is lost. The DXC behavior reported in~\cite{dxc7726} and the compiler-placed reconvergence on NVIDIA hardware~\cite{collabora} both fit this account. We have not confirmed it. Doing so needs the translated HLSL and DXIL, which Dawn can dump, and the same kernel through FXC or through Vulkan on the same GPU.
+
+\section{Fix}
+\label{sec:fix}
+
+\paragraph{Upstream patch.} The patch wraps the eight bare sites in the same \texttt{sgExact32} guard the other twelve reduction helpers already use, so adapters that report a subgroup range get the butterfly. It changes nothing else; the bundle grows from 551,802 to 553,858 bytes. On exact-32 adapters the rendered WGSL is byte-identical to stock. The patched bundle loaded and generated coherently on the M1 at 41.1 tokens/s. We opened it as pull request~\#13 on the Space on July~11, 2026.
+
+\paragraph{Runtime guard.} Users of the current engine cannot wait for an upstream merge, so we also wrote \texttt{gemma4-sg-guard.js}, which runs before the engine loads and does not edit the engine. It does not look at the vendor string. Its steps are:
+\begin{enumerate}
+  \item If the adapter reports an exact 32-wide subgroup, do nothing. The engine runs unmodified.
+  \item Otherwise, run a known-answer test on this device: a miniature \texttt{QatMatMul} with \texttt{N\_ROWS}~=~2 and the same interleaved tail, once with the bare reduction and once with the butterfly, checked against a float64 CPU reference with a relative tolerance of $10^{-3}$.
+  \item If the butterfly passes, wrap \texttt{createShaderModule} so that any kernel containing the bare reduction helper is rewritten to the butterfly as it is compiled.
+  \item If the butterfly fails too, disable the subgroup features, which is the community workaround.
+\end{enumerate}
+The bare result is recorded as telemetry; the butterfly result decides. Any device that reports a ranged subgroup width gets the same test, whatever its vendor or driver. The engine compiles kernels lazily, so the patch counter fills in during the first generation and reaches 17 modules.
+
+\section{Evaluation}
+\label{sec:eval}
+
+\paragraph{Correctness.} On the RTX~5070 the guard's self-test failed the bare reduction with a maximum relative error of 1.80 and passed the butterfly, so it entered the patched mode. With the guard active:
+\begin{itemize}
+  \item An identity prompt asking for an explanation of photosynthesis produced gibberish before and clean markdown after.
+  \item An 11-test task battery passed 11 of 11. It covers JSON extraction, scoring with reasoning, a cover letter, a refusal case and an out-of-domain rejection. It includes a prompt that had reproduced the corruption in earlier testing.
+  \item A long-context stress test with a roughly 1,700-token input produced the same 78-token output on two runs with no repetition loops.
+  \item In the per-kernel harness, all six previously divergent \texttt{QatMatMul} instantiations matched the subgroup-free reference exactly.
+\end{itemize}
+On the M1 the guard took no action and the engine ran unmodified.
+
+\paragraph{Speed.} Table~\ref{tab:speed} compares decode throughput. Disabling subgroups fixes the output but falls back to the engine's subgroup-free kernels. The patch keeps the subgroup kernels and replaces one \texttt{subgroupAdd} with five shuffles in each affected reduction helper. In the battery, every test that generated 78 or more tokens decoded at 212.9--228.0 tokens/s; the short-answer tests (1 to 9 tokens) are too short for a stable rate. Warm time to first token was 0.64~s.
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+Configuration & Decode (tokens/s) & Output \\
+\midrule
+RTX 5070, stock engine, subgroups on & 218\sessionnote & corrupted \\
+RTX 5070, subgroups disabled (community workaround) & 193\sessionnote & correct \\
+RTX 5070, this fix (subgroups on, patched reduction) & 213--223 & correct \\
+Apple M1, guard inactive & 38--40\sessionnote & correct \\
+\bottomrule
+\end{tabular}
+\caption{Decode throughput, Chrome~150 on the RTX~5070 (Windows~11). The fix row comes from the end-to-end run (217.2 and 212.9 tokens/s) and the stress run (219.9, 223.4 and 223.3 tokens/s). \sessionnote{}~Recorded in the July~11 session notes; no raw JSON for these runs is in the public repository yet.}
+\label{tab:speed}
+\end{table}
+
+\paragraph{Determinism.} Corruption is deterministic. The harness gave the same wrong values on every run, and the Headroom canary (Section~\ref{sec:canary}) produced bit-identical error statistics in two sessions 45~minutes apart. That rules out a data race or a timing effect and points at a deterministic code-generation fault.
+
+\section{A Cross-Device Canary}
+\label{sec:canary}
+
+A fix gated on one machine says little about the rest of the hardware in the field. We added a subgroup canary to Headroom, a separate WebGPU page that measures a device's memory-bandwidth ceiling for local inference~\cite{headroom}. The canary has three parts:
+\begin{itemize}
+  \item A guarded control in which inactive lanes contribute zero and \texttt{subgroupAdd} is called uniformly. It must pass everywhere; if it fails, the run reports a suite error instead of a verdict.
+  \item Two risky v1 variants with genuinely non-uniform calls: a reduction inside a bounds check, and a two-level reduction whose second level runs under \texttt{li < numSubgroups}.
+  \item Canary v2, which copies the shipped engine shape from Listing~\ref{lst:tail}, runs 20 trials against a float64 reference, and uses the butterfly as a control. It needs a 32-wide minimum subgroup and reports a skip otherwise.
+\end{itemize}
+Each run ends in a JSON receipt.
+
+On both the M1 and the RTX~5070 with Chrome~150, Tint rejected both v1 variants at shader creation with the error \emph{``'subgroupAdd' must only be called from subgroup uniform control flow''}. The browser blocks the naive non-uniform class at compile time. Canary v2 compiles cleanly, because its calls really are uniform. On July~19, 2026, on the RTX~5070 with Chrome~150, the bare v2 kernel was wrong in 20 of 20 trials with a maximum relative error of 0.167, while the butterfly control was wrong in 0 of 20 (maximum relative error $5.56\times10^{-7}$). A second session 45~minutes later gave the same numbers. Static analysis cannot catch this bug, since the shader is correct, so a behavioral test is needed.
+
+Community submissions to Headroom's public board carry hardware numbers only. Canary verdicts appear only on runs we executed and receipted, so the board cannot yet answer which other devices are affected.
+
+\section{Upstream Status}
+\label{sec:status}
+
+We checked public pages on November~1, 2026. Pull request~\#13 on the Space, opened July~11, is open and unmerged, with a follow-up comment on July~20 and no maintainer reply. Pull request~\#8 from igorls (the disable-subgroups workaround, opened June~26) is also open. The Chromium issue 535116173, ``WebGPU subgroupAdd returns wrong sum after divergent store on D3D12/NVIDIA (subgroup\_size 32)'', was filed on July~15, 2026 in the Dawn$>$Tint component. The tracker's public data shows it with status New, priority P2 and severity S2, assigned to a Google engineer with four Google accounts copied, last modified on July~20, and no linked fix. Until one of these lands, the engine as served still corrupts output on affected machines unless the user applies the guard.
+
+\section{Lessons for Engine Authors}
+\label{sec:lessons}
+
+\paragraph{Guard every site, or none.} The engine already had the right defense, the \texttt{sgExact32} butterfly, at twelve sites. The bug lived in the eight it missed. A lint over rendered WGSL that flags any bare subgroup reduction on a ranged-width path would have caught it.
+
+\paragraph{Differential testing finds the kernel.} Running each compiled kernel with and without the feature under suspicion, on the same device and the same inputs, cut 111 kernels down to one family in a single pass. Every engine with a fallback path already has this oracle for free.
+
+\paragraph{Test the shape that ships.} A generic subgroup test passed on an affected machine (Section~\ref{sec:symptom}), and the Bonsai pattern, which has the same ingredients in a loop, passes too. Known-answer tests need the exact control-flow shape of the production kernel.
+
+\paragraph{Gate on behavior, and keep the fast path.} Vendor sniffing would have disabled subgroups on every NVIDIA card and missed any other affected vendor. A known-answer test at load takes two tiny dispatches, and it decides per device. We have not timed it yet. Turning subgroups off also fixed the output, at a cost of 12\% on the one machine where we measured it, so the guard keeps that only as its last step.
+
+\paragraph{Check numbers, since fluency proves little.} A language model on top of a broken matrix multiply still writes sentences. Engines should check a few logits or hidden states against a reference at load, or at least on first run, the way we check reductions here.
+
+\section{Related Work}
+\label{sec:related}
+
+\paragraph{Reconvergence and subgroup portability.} The WebGPU group measured reconvergence behavior across devices while designing subgroups and concluded that it is not portable, with failures on several GPUs even for the baseline \texttt{wgsl\_v1} style~\cite{gpuweb4306}. Vulkan added explicit reconvergence guarantees for the same reason~\cite{vkmaxreconv,khronosblog}. Ekstrand describes how reconvergence on NVIDIA hardware is built by the compiler and how misplacing it changes which invocations a subgroup operation sees~\cite{collabora}. On the HLSL side, a DXC issue reports wrong results from branching around a wave intrinsic, with discussion pointing at DXC's lack of convergence semantics~\cite{dxc7726}, which LLVM now models explicitly~\cite{llvmconvergent}. Our case differs from these in that the WGSL program meets the uniformity rules, and the failure appears in a deployed application.
+
+\paragraph{Shader compiler testing.} GraphicsFuzz finds graphics shader compiler bugs through metamorphic testing~\cite{graphicsfuzz}, spirv-fuzz extends this to SPIR-V with transformation-based testing~\cite{spirvfuzz}, WGSLsmith generates random WGSL programs to test Tint and Naga~\cite{wgslsmith}, and WebGlitch fuzzes the WebGPU API and found bugs in the shader compilers beneath it~\cite{webglitch}. These tools find many bugs with random programs. We found one bug through its effect on a real workload, and we contribute a reproducer and a production-derived test shape that such tools could add to their corpora.
+
+\paragraph{Cross-device testing through the browser.} MC~Mutants and GPUHarbor test GPU memory consistency on over 100 devices through a web page and an Android app~\cite{mcmutants,gpuharbor}. Our canary borrows the delivery model and applies it to a subgroup code-generation fault.
+
+\paragraph{Silent errors in ML systems.} Silent data corruption from faulty hardware is a known problem at datacenter scale~\cite{sdc,cores}. A study of LLM inference engine bugs found that more than 35\% show no crash~\cite{llmbugs}. WebLLM~\cite{webllm} and similar engines run on hardware their authors cannot test. We are not aware of an earlier report that traces silent corruption in a browser LLM engine to a shader compiler fault.
+
+\section{Limitations and Missing Measurements}
+\label{sec:limits}
+
+All of our affected-machine data comes from one RTX~5070 with one driver and one Chrome version. The community reports add two NVIDIA cards, but we have no kernel-level data from them. We did not test AMD or Intel GPUs on Windows, NVIDIA on Linux or Vulkan, Firefox or Safari. We did not identify the miscompiling layer. Three numbers in Table~\ref{tab:speed} come from session notes without a public JSON receipt. The task battery has 11 prompts, and correctness beyond them rests on the per-kernel exact match. The measurements that would close these gaps are:
+\begin{itemize}
+  \item Canary v2 and \texttt{repro.html} on AMD and Intel GPUs under Windows (D3D12), on NVIDIA under Linux (Vulkan), and on NVIDIA under Windows with Dawn's Vulkan backend.
+  \item The same tests on older NVIDIA generations (Turing, Ampere, Ada) and on several driver versions, including current ones.
+  \item A retest on current stable Chrome to see whether the miscompile is still live.
+  \item Dawn's translated HLSL and DXIL for the failing and passing variants, plus the same kernel through FXC, to place the fault in Tint, DXC or the driver.
+  \item Firefox (wgpu and Naga) and Safari on the same machines, since they use different shader translators.
+  \item Receipted, repeated decode runs for the stock, workaround and fixed configurations on the RTX~5070, and for the M1.
+  \item A larger correctness check, such as next-token agreement between the fixed engine and the subgroup-free kernels over a few hundred prompts.
+  \item The time the guard's self-test adds at load.
+\end{itemize}
+
+\section{Conclusion}
+
+A valid WGSL reduction after a lane-divergent store returned wrong sums on an NVIDIA D3D12 stack and made an in-browser LLM write fluent nonsense. A per-kernel differential harness found the one affected kernel family, a two-second reproducer isolates the shape, and a butterfly reduction installed behind an on-device test restores correct output at full speed. The bug was still live in stable Chrome when we last ran the canary. Engine authors should expect platform faults of this kind, and should test the exact kernels they ship on the user's device before trusting the result.
+
+\section*{Acknowledgments}
+
+Xenova wrote the Gemma~4 WebGPU engine and its kernels; the bug is in the platform, and the engine's own butterfly is the fix. POND-foundation (credited as Intellipedia in our repository) opened discussion~\#1 and first reported the NVIDIA adapter behavior. igorls confirmed the corruption on an RTX~PRO~6000 and proposed the disable-subgroups workaround in pull request~\#8. qsardor, DeathDaDev and johnlockejrr reported related symptoms in discussions \#10, \#11 and \#6.
+
+\section*{AI Use Statement}
+
+Claude, an AI model made by Anthropic, used through Claude Code, helped with this work. It wrote much of the harness, reproducer and guard code under my direction, helped analyze results, checked public status pages and prior work, and drafted this report. I chose the experiments, ran them on my own machines, checked the numbers against the raw JSON outputs, and take responsibility for the content.
+
+\section*{Artifacts}
+
+Reproducers, guard, patch and raw JSON: \url{https://github.com/Ar5en1c/gemma4-webgpu-nvidia-subgroup-fix}. Canary: \url{https://github.com/Ar5en1c/headroom}. Code is MIT licensed. The engine bundle is not redistributed.
+
+\begin{thebibliography}{99}
+\small
+
+\bibitem{chrome134}
+Chrome for Developers. What's New in WebGPU (Chrome 134). February 26, 2025. \url{https://developer.chrome.com/blog/new-in-webgpu-134}
+
+\bibitem{chrome145}
+Chrome for Developers. What's New in WebGPU (Chrome 145). January 28, 2026. \url{https://developer.chrome.com/blog/new-in-webgpu-145}
+
+\bibitem{wgsl}
+W3C. WebGPU Shading Language (WGSL). Candidate Recommendation. \url{https://www.w3.org/TR/WGSL/}
+
+\bibitem{collabora}
+F.~Ekstrand. Re-converging control flow on NVIDIA GPUs. Collabora blog, April 25, 2024. \url{https://www.collabora.com/news-and-blog/blog/2024/04/25/re-converging-control-flow-on-nvidia-gpus/}
+
+\bibitem{vkmaxreconv}
+Khronos Group. VK\_KHR\_shader\_maximal\_reconvergence proposal. \url{https://docs.vulkan.org/spec/latest/proposals/proposals/VK_KHR_shader_maximal_reconvergence.html}
+
+\bibitem{khronosblog}
+Khronos Group. Khronos releases maximal reconvergence and quad control extensions for Vulkan and SPIR-V. \url{https://www.khronos.org/blog/khronos-releases-maximal-reconvergence-and-quad-control-extensions-for-vulkan-and-spir-v}
+
+\bibitem{llvmconvergent}
+LLVM Project. Convergent Operation Semantics. \url{https://llvm.org/docs/ConvergentOperations.html}
+
+\bibitem{dxc7726}
+DirectXShaderCompiler issue \#7726. Incorrect branching surrounding WaveReadLaneAt when shader model cs\_6\_6. September 2, 2025. \url{https://github.com/microsoft/DirectXShaderCompiler/issues/7726}
+
+\bibitem{gpuweb4306}
+gpuweb issue \#4306. Add subgroups, and make them portable if possible. Reconvergence results posted November 6, 2023. \url{https://github.com/gpuweb/gpuweb/issues/4306}
+
+\bibitem{graphicsfuzz}
+A.~F. Donaldson, H.~Evrard, A.~Lascu, and P.~Thomson. Automated testing of graphics shader compilers. \emph{Proc. ACM Program. Lang.} 1(OOPSLA), 2017.
+
+\bibitem{spirvfuzz}
+A.~F. Donaldson, P.~Thomson, V.~Teliman, S.~Milizia, A.~P. Maselco, and A.~Karpi\'nski. Test-case reduction and deduplication almost for free with transformation-based compiler testing. In \emph{PLDI}, 2021.
+
+\bibitem{wgslsmith}
+WGSLsmith: tools for randomized testing of WGSL shader compilers. \url{https://github.com/wgslsmith/wgslsmith}
+
+\bibitem{webglitch}
+M.~K.~L. Wong and A.~F. Donaldson. WebGlitch: A randomised testing tool for the WebGPU API (experience paper). In \emph{ECOOP}, LIPIcs 333, 2025. \url{https://doi.org/10.4230/LIPIcs.ECOOP.2025.39}
+
+\bibitem{mcmutants}
+R.~Levine, T.~Guo, M.~Cho, A.~Baker, R.~Levien, D.~Neto, A.~Quinn, and T.~Sorensen. MC Mutants: Evaluating and improving testing for memory consistency specifications. In \emph{ASPLOS}, 2023.
+
+\bibitem{gpuharbor}
+R.~Levine, M.~Cho, D.~McKee, A.~Quinn, and T.~Sorensen. GPUHarbor: Testing GPU memory consistency at large. In \emph{ISSTA}, 2023.
+
+\bibitem{sdc}
+H.~D. Dixit, S.~Pendharkar, M.~Beadon, C.~Mason, T.~Chakravarthy, B.~Muthiah, and S.~Sankar. Silent data corruptions at scale. arXiv:2102.11245, 2021.
+
+\bibitem{cores}
+P.~H. Hochschild, P.~Turner, J.~C. Mogul, R.~Govindaraju, P.~Ranganathan, D.~E. Culler, and A.~Vahdat. Cores that don't count. In \emph{HotOS}, 2021.
+
+\bibitem{llmbugs}
+M.~Liu, S.~Zhong, et al. A first look at bugs in LLM inference engines. arXiv:2506.09713, 2025.
+
+\bibitem{webllm}
+C.~F. Ruan, Y.~Qin, et al. WebLLM: A high-performance in-browser LLM inference engine. arXiv:2412.15803, 2024.
+
+\bibitem{headroom}
+K.~Singh. Headroom: WebGPU memory-bandwidth ceiling and subgroup canary. \url{https://github.com/Ar5en1c/headroom}
+
+\end{thebibliography}
+
+\end{document}
