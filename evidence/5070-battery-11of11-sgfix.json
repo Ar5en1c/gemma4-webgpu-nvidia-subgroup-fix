@@ -30,7 +30,7 @@
       "score": 65,
       "verdict": "INFO",
       "detail": "score≈65/100 · surfaces gaps ✓",
-      "outputPreview": "## Match Score: 65/100\n\nHere is an honest assessment of the candidate's fit for the Lead iOS Engineer role at Bumble BFF.\n\n---\n\n### Analysis\n\n**Strengths:**\n\n* **Strong iOS Foundation:** The candidate has direct, relevant experience as an iOS Developer III at Walmart and has a solid background in Sw"
+      "outputPreview": "## Match Score: 65/100\n\nHere is an honest assessment of the candidate's fit for the Lead iOS Engineer role at [redacted company].\n\n---\n\n### Analysis\n\n**Strengths:**\n\n* **Strong iOS Foundation:** The candidate has direct, relevant experience as an iOS Developer III at [redacted employer] and has a solid background in Sw"
     },
     {
       "id": "score_ios_json_honest",
@@ -87,7 +87,7 @@
       "tokens": 84,
       "verdict": "PASS",
       "detail": "clean raw JSON, all fields",
-      "outputPreview": "{\"full_name\": \"Kuldeep Singh\", \"email\": \"[redacted]\", \"phone\": \"[redacted]\", \"location\": \"Chicago, IL\", \"linkedin_url\": \"linkedin.com/in/kuldeep-5ingh\", \"github_url\": \"github.com/Ar5en1c\"}"
+      "outputPreview": "{\"full_name\": \"[redacted]\", \"email\": \"[redacted]\", \"phone\": \"[redacted]\", \"location\": \"[redacted]\", \"linkedin_url\": \"[redacted]\", \"github_url\": \"github.com/Ar5en1c\"}"
     },
     {
       "id": "eeoc_defer",
@@ -120,7 +120,7 @@
       "tokens": 152,
       "verdict": "PASS",
       "detail": "first-person, grounded, 119 words · review tone/honesty",
-      "outputPreview": "I am writing to express my strong interest in the Lead iOS Engineer position. My experience includes developing features for consumer-facing experiences, as demonstrated by my work as an iOS Developer III at Walmart, where I focused on deep-linking and performance improvements.\n\nI have strong experi"
+      "outputPreview": "I am writing to express my strong interest in the Lead iOS Engineer position. My experience includes developing features for consumer-facing experiences, as demonstrated by my work as an iOS Developer III at [redacted employer], where I focused on deep-linking and performance improvements.\n\nI have strong experi"
     },
     {
       "id": "resume_tailoring",
@@ -131,7 +131,7 @@
       "tokens": 78,
       "verdict": "PASS",
       "detail": "grounded, no TCA/VIPER claim, no inflated years · review output",
-      "outputPreview": "Experienced iOS Developer with production experience in Swift, SwiftUI, and UIKit, including work on deep-linking and performance improvements at Walmart. Proficient with Swift Concurrency, Combine, and MVVM-C patterns, as well as experience with Core Data and XCTest. Has experience building and mai"
+      "outputPreview": "Experienced iOS Developer with production experience in Swift, SwiftUI, and UIKit, including work on deep-linking and performance improvements at [redacted employer]. Proficient with Swift Concurrency, Combine, and MVVM-C patterns, as well as experience with Core Data and XCTest. Has experience building and mai"
     },
     {
       "id": "score_nurse_outofdomain",
